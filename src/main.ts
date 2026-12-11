@@ -1620,6 +1620,14 @@ async function searchWebMusic(): Promise<void> {
   }
 }
 
+function scrollMusicPlayerIntoView(): void {
+  window.setTimeout(() => {
+    document
+      .querySelector<HTMLElement>(".youtube-player, .gramophone-controls")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, 80);
+}
+
 async function playWebMusicResult(result: WebMusicResult): Promise<void> {
   musicError = "";
   webMusicMessage = "";
@@ -1627,6 +1635,7 @@ async function playWebMusicResult(result: WebMusicResult): Promise<void> {
     if (!musicAudio.paused) musicAudio.pause();
     youtubeNow = { videoId: result.videoId, title: result.title, creator: result.creator };
     rerenderPreservingScroll();
+    scrollMusicPlayerIntoView();
     return;
   }
   youtubeNow = null;
@@ -1640,6 +1649,7 @@ async function playWebMusicResult(result: WebMusicResult): Promise<void> {
   }
   playMusicTrack(idx);
   rerenderPreservingScroll();
+  scrollMusicPlayerIntoView();
 }
 
 async function duplicateGroupChat(group: GroupChatRecord): Promise<void> {

@@ -440,8 +440,14 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
     if grep -qiE "Gagal mencari|tidak ketemu" "$OUT/ui-lagu-hasil-texts.txt"; then
       bad "pencarian judul lagu gagal: $(grep -iE 'Gagal mencari|tidak ketemu' "$OUT/ui-lagu-hasil-texts.txt" | head -1)"
     elif tap_contains "Full · YouTube"; then
-      sleep 10; swipe_down; swipe_down; sleep 4; dump_texts youtube-putar
-      check_marker youtube-putar "Memutar lewat YouTube"
+      # pemutar ada di atas daftar hasil; cari marker sambil scroll ke atas
+      YT_OK=0
+      for i in 1 2 3 4 5 6; do
+        sleep 4; dump_texts youtube-putar
+        if grep -qiF "Memutar lewat YouTube" "$OUT/ui-youtube-putar-texts.txt"; then YT_OK=1; break; fi
+        swipe_down; sleep 2
+      done
+      if [ "$YT_OK" = 1 ]; then ok "layar youtube-putar memuat 'Memutar lewat YouTube'"; else bad "layar youtube-putar tidak memuat 'Memutar lewat YouTube'"; fi
       ok "hasil YouTube Full diketuk, embed resmi terpasang"
       sleep 6; dump_texts youtube-main
       note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
@@ -461,6 +467,7 @@ PYEOF
           then DUR_OK=1; fi
           if grep -q "Sedang diputar" "$OUT/ui-lagu-putar-texts.txt"; then JEDA_OK=1; fi
           if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
+          if [ "$JEDA_OK" != 1 ]; then swipe_down; sleep 1; fi
         done
         if [ "$DUR_OK" = 1 ]; then ok "lagu Full Audius diputar, durasi total > 1 menit"; else bad "durasi lagu Full Audius > 1 menit tidak tampil"; fi
         # tombol Jeda bisa di luar viewport / dump sempat gagal: cari sambil scroll
@@ -473,7 +480,7 @@ PYEOF
           if grep -q "Sedang diputar" "$OUT/ui-lagu-jeda-akhir-texts.txt"; then
             ok "tombol Jeda terbaca saat lagu Full Audius bermain (cek akhir)"
           else
-            bad "tombol Jeda tidak terbaca (Audius)"
+            bad "tombol Jeda tidak terbaca (Audius): $(grep -iE 'Tidak bisa memutar|Berhenti|Sedang diputar' "$OUT/ui-lagu-jeda-akhir-texts.txt" | head -2 | tr '\n' ' ')"
           fi
         fi
       else
