@@ -1,0 +1,147 @@
+name: Uji VPN Emulator
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/vpn-emulator-test.yml"
+      - "scripts/vpn-emulator-test.sh"
+      - "src-tauri/plugins/account-session/**"
+      - "src/main.ts"
+      - "src/vpnConfigs.ts"
+
+concurrency:
+  group: vpn-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vpn-emulator:
+    name: VPN di emulator Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 37.0.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('src-tauri/plugins/**/build.gradle.kts', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            gradle-android-
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle << 'EOF'
+          def gcsCentral = "https://maven-central.storage-download.googleapis.com/maven2/"
+          gradle.settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                maven { url gcsCentral }
+                google()
+                gradlePluginPortal()
+                mavenCentral()
+              }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url gcsCentral }
+                google()
+                mavenCentral()
+              }
+            }
+            repositories {
+              maven { url gcsCentral }
+              google()
+              mavenCentral()
+            }
+          }
+          EOF
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - name: Generate placeholder icons (MUSEGS)
+        run: node scripts/generate-icons.mjs
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Build APK (x86_64)
+        run: npm run tauri -- android build --apk --target x86_64 --ci
+      - name: Sign debug APK (x86_64)
+        run: |
+          unsigned_apk=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*' -name '*-unsigned.apk' -type f | head -n 1)
+          echo "unsigned: $unsigned_apk"
+          test -n "$unsigned_apk"
+          debug_ks="$RUNNER_TEMP/debug.keystore"
+          rm -f "$debug_ks"
+          keytool -genkeypair -v -keystore "$debug_ks" -alias androiddebugkey \
+            -storepass android -keypass android -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$debug_ks" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$RUNNER_TEMP/musegs-x86_64-debug.apk" "$unsigned_apk"
+          ls -l "$RUNNER_TEMP/musegs-x86_64-debug.apk"
+      - name: Inspeksi library VPN (AAR + manifest gabungan)
+        run: |
+          echo "=== AAR tim06 di cache Gradle ==="
+          find ~/.gradle/caches -path '*tim06*' -name '*.aar' | head -20
+          for aar in $(find ~/.gradle/caches -path '*tim06*' -name '*.aar' | head -5); do
+            echo "--- $aar"
+            unzip -l "$aar" | head -40
+            mkdir -p /tmp/aar && cd /tmp/aar && unzip -oq "$aar" && \
+              "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump xmltree AndroidManifest.xml 2>/dev/null | head -80 || \
+              strings AndroidManifest.xml | head -40
+            cd - >/dev/null
+          done
+          echo "=== Manifest gabungan APK ==="
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump xmltree "$RUNNER_TEMP/musegs-x86_64-debug.apk" --file AndroidManifest.xml | grep -iE "vpn|service|permission|foreground" | head -60
+          echo "=== Native libs di APK ==="
+          unzip -l "$RUNNER_TEMP/musegs-x86_64-debug.apk" | grep -E "\.so" | head -20
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Uji VPN di emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/vpn-emulator-test.sh "$RUNNER_TEMP/musegs-x86_64-debug.apk" vpn-test-out
+      - name: Unggah bukti uji
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vpn-emulator-evidence
+          path: vpn-test-out/
+          if-no-files-found: ignore

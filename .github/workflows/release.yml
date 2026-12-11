@@ -1,0 +1,381 @@
+name: Build Android ARM64 APK
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      android_variant:
+        description: Android build type
+        type: choice
+        options: [debug, release]
+        default: debug
+        required: true
+      publish_release:
+        description: Create or update GitHub Release (requires android_variant=release)
+        type: boolean
+        default: false
+        required: false
+
+concurrency:
+  group: android-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android (ARM64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 37.0.0
+      APK_VARIANT: ${{ github.ref_type == 'tag' && 'release' || (github.event_name == 'push' && 'debug' || inputs.android_variant) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 30
+      - name: Verify version consistency
+        run: |
+          v_tauri=$(jq -r '.version' src-tauri/tauri.conf.json)
+          v_pkg=$(jq -r '.version' package.json)
+          v_cargo=$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)
+          echo "Versions -> tauri.conf.json=$v_tauri, package.json=$v_pkg, Cargo.toml=$v_cargo"
+          if [ "$v_tauri" != "$v_pkg" ] || [ "$v_tauri" != "$v_cargo" ]; then
+            echo "Version mismatch across tauri.conf.json, package.json, and Cargo.toml" >&2
+            exit 1
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('src-tauri/plugins/**/build.gradle.kts', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            gradle-android-
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle << 'EOF'
+          def gcsCentral = "https://maven-central.storage-download.googleapis.com/maven2/"
+          gradle.settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                maven { url gcsCentral }
+                google()
+                gradlePluginPortal()
+                mavenCentral()
+              }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url gcsCentral }
+                google()
+                mavenCentral()
+              }
+            }
+            repositories {
+              maven { url gcsCentral }
+              google()
+              mavenCentral()
+            }
+          }
+          EOF
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - name: Generate placeholder icons (MUSEGS)
+        # Binary icon assets are not committed in this repo; generate them
+        # here so `tauri android init` and the resource sync have files.
+        # Real artwork can replace the generated files at any time.
+        run: node scripts/generate-icons.mjs
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Build APK (ARM64 release binary)
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --apk --target aarch64 --ci; then
+              ok=1
+              break
+            fi
+            echo "Android APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+      - name: Sign debug APK (ARM64)
+        if: env.APK_VARIANT == 'debug'
+        run: |
+          unsigned_apk=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*' -name '*-unsigned.apk' -type f | head -n 1)
+          if [ -z "$unsigned_apk" ]; then
+            echo "Unsigned APK not found" >&2
+            exit 1
+          fi
+          debug_ks="$RUNNER_TEMP/debug.keystore"
+          rm -f "$debug_ks"
+          keytool -genkeypair -v \
+            -keystore "$debug_ks" \
+            -alias androiddebugkey \
+            -storepass android \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$debug_ks" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android \
+            --out "$RUNNER_TEMP/musegs-android-arm64-debug.apk" \
+            "$unsigned_apk"
+      - name: Sign release / CI APK (ARM64)
+        if: env.APK_VARIANT == 'release' || env.APK_VARIANT == 'ci'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
+          unsigned_apk=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*' -name '*-unsigned.apk' -type f | head -n 1)
+          if [ -z "$unsigned_apk" ]; then
+            echo "Unsigned APK not found" >&2
+            exit 1
+          fi
+          out_name="musegs-android-arm64-${APK_VARIANT}.apk"
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/$out_name" \
+            "$unsigned_apk"
+      - name: Verify APK signature
+        run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP"/musegs-android-arm64-*.apk'
+      - name: Publish CI Build APK & ci-latest.json (Pre-Release)
+        if: env.APK_VARIANT == 'ci'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci_dir="$RUNNER_TEMP/ci-publish"
+          mkdir -p "$ci_dir"
+          apk_file="$RUNNER_TEMP/musegs-android-arm64-ci.apk"
+          cp "$apk_file" "$ci_dir/musegs-android-arm64-ci.apk"
+
+          cfg_version=$(jq -r '.version' src-tauri/tauri.conf.json)
+          short_sha=$(printf '%s' "$GITHUB_SHA" | cut -c1-7)
+          ci_version="${cfg_version}-ci.${short_sha}"
+          apk_sha=$(sha256sum "$ci_dir/musegs-android-arm64-ci.apk" | awk '{print $1}')
+          apk_size=$(stat -c%s "$ci_dir/musegs-android-arm64-ci.apk")
+          pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          prev_published_sha=""
+          if gh release download ci-latest -p ci-latest.json -O "$ci_dir/prev-ci-latest.json" >/dev/null 2>&1; then
+            prev_published_sha=$(jq -r '.commit_sha // empty' "$ci_dir/prev-ci-latest.json" 2>/dev/null || true)
+          fi
+          prev_sha="${prev_published_sha:-${{ github.event.before }}}"
+          commit_notes=""
+          if [ -n "$prev_sha" ] && [ "$prev_sha" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${prev_sha}^{commit}" 2>/dev/null; then
+            commit_notes=$(git log "${prev_sha}..${GITHUB_SHA}" --pretty=format:"- %s (%h)" 2>/dev/null || true)
+          fi
+          if [ -z "$commit_notes" ]; then
+            commit_notes=$(git log -n 1 --pretty=format:"- %s (%h)" 2>/dev/null || echo "- CI Build ${short_sha}")
+          fi
+          commits_json=$(git log -n 20 --pretty=format:'%h%x1f%s' 2>/dev/null | jq -R -s 'split("\n") | map(select(length > 0)) | map(split("\u001f") | {sha: .[0], message: (.[1] // "")})' || echo '[]')
+          notes=$(printf '[CI Build · %s]\n%s' "$short_sha" "$commit_notes")
+          base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/ci-latest"
+
+          jq -n \
+            --arg version "$ci_version" \
+            --arg notes "$notes" \
+            --arg pub_date "$pub_date" \
+            --arg release_page_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/ci-latest" \
+            --arg commit_sha "$short_sha" \
+            --arg apk_url "${base_url}/musegs-android-arm64-ci.apk" \
+            --arg apk_sha "$apk_sha" \
+            --argjson apk_size "$apk_size" \
+            --argjson commits "$commits_json" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $pub_date,
+              release_page_url: $release_page_url,
+              is_ci_build: true,
+              commit_sha: $commit_sha,
+              commits: $commits,
+              platforms: {
+                android: {
+                  url: $apk_url,
+                  sha256: $apk_sha,
+                  filename: "musegs-android-arm64-ci.apk",
+                  size: $apk_size
+                }
+              }
+            }' > "$ci_dir/ci-latest.json"
+
+          if gh release view ci-latest >/dev/null 2>&1; then
+            gh release upload ci-latest "$ci_dir/musegs-android-arm64-ci.apk" "$ci_dir/ci-latest.json" --clobber
+            gh release edit ci-latest --prerelease --title "MUSEGS (CI Build ${short_sha})" --notes "$notes"
+          else
+            gh release create ci-latest "$ci_dir/musegs-android-arm64-ci.apk" "$ci_dir/ci-latest.json" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "MUSEGS (CI Build ${short_sha})" \
+              --notes "$notes"
+          fi
+          {
+            echo "### Unduh CI Build APK Langsung (${short_sha})"
+            echo "- [musegs-android-arm64-ci.apk](${base_url}/musegs-android-arm64-ci.apk)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish direct debug APK (Pre-Release)
+        if: env.APK_VARIANT == 'debug'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk_file="$RUNNER_TEMP/musegs-android-arm64-debug.apk"
+          notes="Build debug ARM64 otomatis dari commit \`${GITHUB_SHA}\` ($(date -u +"%Y-%m-%d %H:%M:%S UTC"))."
+          if gh release view debug-latest >/dev/null 2>&1; then
+            gh release upload debug-latest "$apk_file" --clobber
+            gh release edit debug-latest --prerelease --title "MUSEGS (Debug ARM64)" --notes "$notes"
+          else
+            gh release create debug-latest "$apk_file" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "MUSEGS (Debug ARM64)" \
+              --notes "$notes"
+          fi
+          {
+            echo "### Unduh APK Langsung (Tanpa ZIP)"
+            echo "- [musegs-android-arm64-debug.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/debug-latest/musegs-android-arm64-debug.apk)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-${{ env.APK_VARIANT }}
+          path: ${{ runner.temp }}/musegs-android-arm64-*.apk
+          if-no-files-found: error
+
+  publish:
+    name: Publish Release
+    needs: [android]
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-arm64-release
+          path: ${{ runner.temp }}/artifacts/android
+      - name: Prepare release assets and latest.json
+        run: |
+          pub_dir="$RUNNER_TEMP/publish"
+          mkdir -p "$pub_dir"
+
+          android_apk=$(find "$RUNNER_TEMP/artifacts/android" -name '*-release.apk' -type f | head -n 1)
+          if [ -z "$android_apk" ]; then
+            echo "Missing required Android release APK artifact" >&2
+            exit 1
+          fi
+
+          cp "$android_apk" "$pub_dir/musegs-android-arm64-release.apk"
+
+          cfg_version=$(jq -r '.version' src-tauri/tauri.conf.json)
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+            version=$(printf '%s' "$tag" | sed 's/^[vV]//')
+          else
+            version="$cfg_version"
+            tag="v${version}"
+          fi
+
+          apk_sha=$(sha256sum "$pub_dir/musegs-android-arm64-release.apk" | awk '{print $1}')
+          apk_size=$(stat -c%s "$pub_dir/musegs-android-arm64-release.apk")
+
+          base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
+          pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          prev_tag=$(git tag --sort=-creatordate | grep -vxF "$tag" | head -n 1 || true)
+          if [ -n "$prev_tag" ]; then
+            notes=$(git log "${prev_tag}..HEAD" --pretty=format:"- %s" 2>/dev/null || true)
+          fi
+          if [ -z "${notes:-}" ]; then
+            notes=$(git log -n 1 --pretty=format:"- %s" 2>/dev/null || echo "Release ${tag}")
+          fi
+
+          jq -n \
+            --arg version "$version" \
+            --arg notes "$notes" \
+            --arg pub_date "$pub_date" \
+            --arg release_page_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}" \
+            --arg apk_url "${base_url}/musegs-android-arm64-release.apk" \
+            --arg apk_sha "$apk_sha" \
+            --argjson apk_size "$apk_size" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $pub_date,
+              release_page_url: $release_page_url,
+              platforms: {
+                android: {
+                  url: $apk_url,
+                  sha256: $apk_sha,
+                  filename: "musegs-android-arm64-release.apk",
+                  size: $apk_size
+                }
+              }
+            }' > "$pub_dir/latest.json"
+
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          printf '%s\n' "$notes" > "$pub_dir/release-notes.txt"
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pub_dir="$RUNNER_TEMP/publish"
+          files=(
+            "$pub_dir/musegs-android-arm64-release.apk"
+            "$pub_dir/latest.json"
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --title "MUSEGS $RELEASE_TAG" --notes-file "$pub_dir/release-notes.txt"
+          else
+            extra_args=()
+            if [ "${{ github.ref_type }}" != "tag" ]; then
+              extra_args+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "$RELEASE_TAG" "${files[@]}" \
+              "${extra_args[@]}" \
+              --title "MUSEGS $RELEASE_TAG" \
+              --notes-file "$pub_dir/release-notes.txt"
+          fi
+          {
+            echo "### Unduh APK Rilis Langsung (Tanpa ZIP)"
+            echo "- [musegs-android-arm64-release.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/musegs-android-arm64-release.apk)"
+          } >> "$GITHUB_STEP_SUMMARY"
