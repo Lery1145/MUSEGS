@@ -81,6 +81,24 @@ tap_mode() {
   return 1
 }
 tap_text() { tap_mode exact "$1"; }
+# tap baris hasil hanya bila titik tengahnya di area aman layar
+# (tidak tertutup navigasi bawah / header); geser dulu bila di luar.
+tap_safe_contains() {
+  local label="$1" i xy x y
+  for i in 1 2 3 4 5 6 7 8; do
+    xy="$(find_xy contains "$label")"
+    if [ -z "$xy" ]; then swipe_up; sleep 1; continue; fi
+    read -r x y <<< "$xy"
+    if [ "$y" -gt 1950 ]; then swipe_up; sleep 1; continue; fi
+    if [ "$y" -lt 350 ]; then swipe_down; sleep 1; continue; fi
+    echo "tap aman '$label' di $x $y"
+    adb shell input tap "$x" "$y"
+    return 0
+  done
+  echo "tap aman gagal: '$label'"
+  return 1
+}
+
 tap_contains() { tap_mode contains "$1"; }
 
 swipe_up() { adb shell input swipe 540 1700 540 700 350; sleep 1; }
@@ -439,7 +457,7 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
     check_marker lagu-hasil "Full"
     if grep -qiE "Gagal mencari|tidak ketemu" "$OUT/ui-lagu-hasil-texts.txt"; then
       bad "pencarian judul lagu gagal: $(grep -iE 'Gagal mencari|tidak ketemu' "$OUT/ui-lagu-hasil-texts.txt" | head -1)"
-    elif tap_contains "Full · YouTube"; then
+    elif tap_safe_contains "Full · YouTube"; then
       # pemutar ada di atas daftar hasil; cari marker sambil scroll ke atas
       YT_OK=0
       for i in 1 2 3 4 5 6; do
@@ -453,7 +471,7 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
       note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
       tap_scroll exact "Tutup pemutar YouTube" || true
       sleep 2
-      if tap_scroll contains "Full · Audius"; then
+      if tap_safe_contains "Full · Audius"; then
         swipe_down; swipe_down; swipe_down
         DUR_OK=0; JEDA_OK=0
         for i in 1 2 3 4 5 6; do
@@ -466,6 +484,11 @@ sys.exit(0 if any(m * 60 + sec > 60 for m, sec in times) else 1)
 PYEOF
           then DUR_OK=1; fi
           if grep -q "Sedang diputar" "$OUT/ui-lagu-putar-texts.txt"; then JEDA_OK=1; fi
+          if [ "$JEDA_OK" != 1 ] && grep -q "Berhenti" "$OUT/ui-lagu-putar-texts.txt"; then
+            echo "Audius berhenti, coba ketuk Putar lagi"
+            tap_mode desc "Putar" || true
+            sleep 3
+          fi
           if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
           if [ "$JEDA_OK" != 1 ]; then swipe_down; sleep 1; fi
         done
