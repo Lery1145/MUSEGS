@@ -1,0 +1,29 @@
+{
+  "name": "VPNGate (MUSEGS)",
+  "source": "https://www.vpngate.net/en/",
+  "note": "Server diuji handshake OpenVPN 2026-12-11. Server lama 219.100.37.55 sudah tidak ada di daftar VPNGate dan tidak menjawab handshake. Sertifikat/kunci adalah contoh publik VPNGate (SoftEther), bukan kredensial pribadi.",
+  "servers": [
+    {
+      "name": "VPNGate Jepang 1 (teruji)",
+      "hostName": "public-vpn-195",
+      "server": "219.100.37.195",
+      "port": 443,
+      "proto": "tcp",
+      "cipher": "AES-128-CBC",
+      "auth": "SHA1",
+      "file": "vpngate_219.100.37.195_tcp_443.ovpn",
+      "tested": "2026-12-11 PUSH_REPLY, ifconfig diterima, peer cipher AES-128-CBC"
+    },
+    {
+      "name": "VPNGate Jepang 2 (cadangan teruji)",
+      "hostName": "public-vpn-120",
+      "server": "219.100.37.101",
+      "port": 443,
+      "proto": "tcp",
+      "cipher": "AES-128-CBC",
+      "auth": "SHA1",
+      "file": "vpngate_219.100.37.101_tcp_443.ovpn",
+      "tested": "2026-12-11 PUSH_REPLY, ifconfig diterima"
+    }
+  ]
+}

@@ -1,0 +1,254 @@
+package id.lery1145.musegs
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.VpnService
+import android.os.IBinder
+import android.util.Log
+import com.tim.basevpn.IConnectionStateListener
+import com.tim.basevpn.IVPNService
+import com.tim.basevpn.state.ConnectionState
+import com.tim.openvpn.configuration.OpenVPNConfig
+import com.tim.openvpn.service.OpenVPNService
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+
+/**
+ * VPN bawaan MUSEGS: mesin OpenVPN3 tertanam (io.github.tim06:openvpn,
+ * Apache-2.0, dari Maven Central) lewat VpnService Android, jadi tunnel
+ * menyala di dalam APK tanpa aplikasi OpenVPN Connect terpisah.
+ *
+ * Catatan library yang sudah diverifikasi dari artefak 1.1.3:
+ * - OpenVPNConfigParser.parse() crash pada config tanpa <tls-crypt>
+ *   (config VPNGate) -> config dibangun manual dengan configuration=raw.
+ * - VpnServiceConnection.start() tidak meneruskan config ke service ->
+ *   config dikirim lewat OpenVPNService.startService() (intent extra).
+ * - Server SoftEther VPNGate hanya menawarkan AES-128-CBC. Uji handshake
+ *   2026-12-11 membuktikan config tanpa CBC gagal setelah PUSH_REPLY
+ *   ("failed to negotiate cipher with server"), jadi CBC wajib tetap ada
+ *   di data-ciphers dan jadi fallback.
+ */
+object MusegsVpn {
+    private const val TAG = "MUSEGS_VPN"
+
+    fun describe(t: Throwable): String =
+        "${t.javaClass.name}: ${t.message ?: "(tanpa pesan)"}"
+    private const val PREFS = "musegs_vpn_prefs"
+    private const val KEY_AUTO_START = "auto_start"
+
+    @Volatile
+    var state: ConnectionState = ConnectionState.IDLE
+        private set
+
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    @Volatile
+    private var pendingConfig: String? = null
+
+    @Volatile
+    private var boundService: IVPNService? = null
+
+    @Volatile
+    private var bound = false
+
+    @Volatile
+    private var userStopped = false
+
+    private val stateListener = object : IConnectionStateListener.Stub() {
+        override fun stateChanged(newState: ConnectionState?) {
+            if (newState != null) {
+                Log.i(TAG, "stateChanged -> $newState")
+                val wasConnecting = state == ConnectionState.CONNECTING
+                state = newState
+                if (newState == ConnectionState.CONNECTED) {
+                    lastError = null
+                } else if (
+                    wasConnecting && !userStopped &&
+                    (newState == ConnectionState.DISCONNECTED ||
+                        newState == ConnectionState.IDLE)
+                ) {
+                    // Mesin berhenti sebelum terhubung: jangan diam, UI
+                    // harus menampilkan sebab terakhir ini.
+                    if (lastError.isNullOrBlank()) {
+                        lastError =
+                            "Koneksi VPN terputus sebelum terhubung. " +
+                                "Server mungkin penuh/mati — coba server cadangan."
+                    }
+                }
+            }
+        }
+
+        override fun trafficUpdate(
+            inBytes: Long,
+            outBytes: Long,
+            inBytesPerSec: Long,
+            outBytesPerSec: Long,
+        ) {
+        }
+    }
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            try {
+                val svc = IVPNService.Stub.asInterface(service)
+                boundService = svc
+                svc?.registerCallback(stateListener)
+                svc?.state?.let { state = it }
+            } catch (t: Throwable) {
+                lastError = describe(t)
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            boundService = null
+            bound = false
+        }
+    }
+
+    fun autoStart(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_START, true)
+
+    fun setAutoStart(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AUTO_START, enabled).apply()
+    }
+
+    /** Intent izin VPN sistem, atau null kalau izin sudah diberikan. */
+    fun prepareIntent(context: Context): Intent? = VpnService.prepare(context)
+
+    fun rememberPendingConfig(config: String) {
+        pendingConfig = config
+    }
+
+    fun takePendingConfig(): String? {
+        val cfg = pendingConfig
+        pendingConfig = null
+        return cfg
+    }
+
+    private fun sanitizeConfig(raw: String): String {
+        val kept = raw.lines().filterNot { line ->
+            val t = line.trim().lowercase()
+            t.startsWith("cipher ") || t.startsWith("data-ciphers") ||
+                t.startsWith("keysize") || t.startsWith("connect-retry") ||
+                t.startsWith("auth-user-pass")
+        }
+        return (kept + listOf(
+            "",
+            "cipher AES-128-CBC",
+            "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:AES-128-CBC",
+            "data-ciphers-fallback AES-128-CBC",
+            "remote-cert-tls server",
+            "dhcp-option DNS 1.1.1.1",
+            "dhcp-option DNS 8.8.8.8",
+            "connect-retry 1 1",
+            "connect-retry-max 1",
+            "block-ipv6",
+            // VPNGate (SoftEther) meminta login publik vpn/vpn; config
+            // bawaan hanya memuat "#auth-user-pass" (nonaktif), jadi
+            // tanpa ini server menolak / mesin menunggu kredensial.
+            "<auth-user-pass>",
+            "vpn",
+            "vpn",
+            "</auth-user-pass>",
+        )).joinToString("\n")
+    }
+
+    private fun bindForState(context: Context) {
+        if (bound) return
+        try {
+            val intent = Intent(context, OpenVPNService::class.java)
+            bound = context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        } catch (t: Throwable) {
+            lastError = describe(t)
+        }
+    }
+
+    /** Nyalakan tunnel. Pemanggil harus memastikan izin VPN sudah ada. */
+    fun start(context: Context, rawConfig: String) {
+        lastError = null
+        userStopped = false
+        state = ConnectionState.CONNECTING
+        // Host/port/proto dibaca dari config itu sendiri, bukan hardcode,
+        // supaya ganti server di UI benar-benar mengganti tujuan tunnel.
+        var host = ""
+        var port = 443
+        var proto = "tcp"
+        for (line in rawConfig.lines()) {
+            val t = line.trim()
+            when {
+                t.startsWith("remote ") -> {
+                    val parts = t.split(Regex("\\s+"))
+                    if (parts.size >= 3) {
+                        host = parts[1]
+                        port = parts[2].toIntOrNull() ?: port
+                    }
+                    if (parts.size >= 4) proto = parts[3].lowercase()
+                }
+                t.startsWith("proto ") ->
+                    proto = t.split(Regex("\\s+")).getOrNull(1)?.lowercase() ?: proto
+            }
+        }
+        val config = OpenVPNConfig(
+            name = "VPNGate (MUSEGS)",
+            host = host,
+            port = port,
+            type = proto,
+            configuration = sanitizeConfig(rawConfig),
+        )
+        Log.i(TAG, "start host=$host port=$port proto=$proto configLen=${config.configuration?.length ?: 0}")
+        bindForState(context.applicationContext)
+        OpenVPNService.startService(context.applicationContext, config)
+        Log.i(TAG, "startService terkirim")
+    }
+
+    fun stop(context: Context) {
+        userStopped = true
+        try {
+            boundService?.stopVPN()
+        } catch (_: Throwable) {
+        }
+        try {
+            OpenVPNService.stopService(context.applicationContext)
+        } catch (_: Throwable) {
+        }
+        state = ConnectionState.DISCONNECTED
+    }
+
+    fun refreshState(context: Context): ConnectionState {
+        bindForState(context.applicationContext)
+        try {
+            boundService?.state?.let { state = it }
+        } catch (_: Throwable) {
+        }
+        return state
+    }
+
+    /** IP publik nyata lewat jaringan saat ini (lewat tunnel kalau VPN nyala). */
+    fun checkPublicIp(onResult: (String?) -> Unit) {
+        thread {
+            var ip: String? = null
+            try {
+                val conn = URL("https://api.ipify.org?format=text")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("User-Agent", "MUSEGS/1.0")
+                if (conn.responseCode == 200) {
+                    ip = conn.inputStream.bufferedReader().readText().trim()
+                        .takeIf { it.isNotEmpty() && it.length < 64 }
+                }
+                conn.disconnect()
+            } catch (_: Throwable) {
+                ip = null
+            }
+            onResult(ip)
+        }
+    }
+}

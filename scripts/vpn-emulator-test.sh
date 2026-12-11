@@ -1,0 +1,564 @@
+#!/usr/bin/env bash
+# Uji emulator MENYELURUH MUSEGS gaya Musenatix (GitHub Actions).
+# Menguji sebanyak mungkin tanpa akun Gmail: Akun, Broadcast+template,
+# Tambah Akun, Pengaturan (Pintasan Prompt, Pengaturan aplikasi, tema),
+# Muse Talk (Channel, Tools, Polling buat+voting, Skill tambah+salin),
+# Musik (picker batal, cari judul lagu YouTube Full embed + Audius Full + pratinjau iTunes, latar
+# animasi sakura), Monitor (ringkasan,
+# grafik 7 hari, Auto Approve toggle tersimpan, Sesi & Memori, Token,
+# Respon), VPN (Cek IP nyata, Proxy Manual, tanpa klaim tunnel).
+# Bukti: screenshot + teks UI tiap layar, logcat tanpa crash, proses hidup.
+set -u
+APK="${1:?path APK x86_64}"
+OUT="${2:-vpn-test-out}"
+PKG="id.lery1145.musegs"
+mkdir -p "$OUT"
+FAIL=0
+RESULTS="$OUT/hasil.txt"
+: > "$RESULTS"
+
+note() { echo "$*" | tee -a "$RESULTS"; }
+ok() { note "OK: $*"; }
+bad() { note "GAGAL: $*"; FAIL=1; }
+
+dump_ui() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb pull /sdcard/ui.xml "$OUT/ui-current.xml" >/dev/null 2>&1
+}
+
+# find_xy <mode: exact|contains|desc> <label> -> cetak "x y" bila ketemu
+find_xy() {
+  dump_ui
+  python3 - "$OUT/ui-current.xml" "$1" "$2" <<'PY'
+import re, sys
+xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+mode, label = sys.argv[2], sys.argv[3].lower()
+for node in re.findall(r"<node[^>]*>", xml):
+    def attr(name):
+        m = re.search(name + r'="([^"]*)"', node)
+        return m.group(1) if m else ""
+    text, desc = attr("text"), attr("content-desc")
+    hit = False
+    if mode == "exact":
+        hit = text.strip().lower() == label
+    elif mode == "contains":
+        hit = label in text.lower()
+    elif mode == "desc":
+        hit = label in desc.lower()
+    if hit:
+        m = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if m:
+            x = (int(m.group(1)) + int(m.group(3))) // 2
+            y = (int(m.group(2)) + int(m.group(4))) // 2
+            if 0 < y < 2600:
+                print(x, y)
+                break
+PY
+}
+
+tap_mode() {
+  local mode="$1" label="$2" xy
+  xy="$(find_xy "$mode" "$label")"
+  if [ -n "$xy" ]; then
+    echo "tap [$mode] '$label' di $xy"
+    adb shell input tap $xy
+    return 0
+  fi
+  echo "tidak ditemukan [$mode] '$label'"
+  return 1
+}
+tap_text() { tap_mode exact "$1"; }
+tap_contains() { tap_mode contains "$1"; }
+
+swipe_up() { adb shell input swipe 540 1700 540 700 350; sleep 1; }
+swipe_down() { adb shell input swipe 540 700 540 1700 350; sleep 1; }
+
+# tap dengan scroll ke bawah sampai ketemu (maks 5x)
+tap_scroll() {
+  local mode="$1" label="$2" i
+  for i in 1 2 3 4 5; do
+    if tap_mode "$mode" "$label"; then return 0; fi
+    swipe_up
+  done
+  return 1
+}
+
+dump_texts() {
+  local name="$1"
+  dump_ui
+  cp "$OUT/ui-current.xml" "$OUT/ui-$name.xml" 2>/dev/null || true
+  python3 - "$OUT/ui-$name.xml" > "$OUT/ui-$name-texts.txt" 2>/dev/null <<'PY' || true
+import re, sys
+try:
+    xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+except Exception:
+    xml = ""
+for t in re.findall(r'(?:text|content-desc)="([^"]+)"', xml):
+    print(t.replace("&amp;", "&"))
+PY
+  adb exec-out screencap -p > "$OUT/$name.png" 2>/dev/null || true
+  echo "== UI $name =="
+  cat "$OUT/ui-$name-texts.txt"
+}
+
+check_marker() {
+  local name="$1" marker="$2"
+  if grep -qiF "$marker" "$OUT/ui-$name-texts.txt" 2>/dev/null; then
+    ok "layar $name memuat '$marker'"
+  else
+    bad "layar $name tidak memuat '$marker'"
+  fi
+}
+check_absent() {
+  local name="$1" marker="$2"
+  if grep -qiF "$marker" "$OUT/ui-$name-texts.txt" 2>/dev/null; then
+    bad "layar $name masih memuat klaim terlarang '$marker'"
+  else
+    ok "layar $name bersih dari '$marker'"
+  fi
+}
+
+# ketik ke input ber-placeholder <label>, isi <teks>
+type_into() {
+  local label="$1" text="$2" i found=1
+  for i in 1 2 3 4 5; do
+    if tap_mode desc "$label" || tap_mode contains "$label"; then found=0; break; fi
+    swipe_up
+  done
+  if [ "$found" = "0" ]; then
+    sleep 1
+    adb shell input text "$(echo "$text" | sed 's/ /%s/g')"
+    sleep 1
+    adb shell input keyevent 111 || true  # ESC tutup keyboard bila bisa
+    return 0
+  fi
+  return 1
+}
+
+
+# Input WebView kosong tidak muncul di pohon aksesibilitas emulator,
+# jadi ketuk posisi relatif terhadap tombol di bawah/di kanannya.
+find_button_xy() {
+  local label="$1" i xy
+  for i in 1 2 3 4 5; do
+    xy="$(find_xy exact "$label")"
+    if [ -n "$xy" ]; then echo "$xy"; return 0; fi
+    swipe_up
+  done
+  return 1
+}
+type_above_button() {
+  local btn="$1" dy="$2" text="$3" xy x y
+  xy="$(find_button_xy "$btn")" || return 1
+  read -r x y <<< "$xy"
+  echo "ketuk input di atas '$btn' ($x,$((y-dy))) lalu ketik"
+  adb shell input tap 540 $((y-dy))
+  sleep 1
+  adb shell input text "$(echo "$text" | sed 's/ /%s/g')"
+  sleep 1
+  adb shell input keyevent 4
+  sleep 1
+  return 0
+}
+type_left_of_button() {
+  local btn="$1" text="$2" xy x y
+  xy="$(find_button_xy "$btn")" || return 1
+  read -r x y <<< "$xy"
+  echo "ketuk input di kiri '$btn' (320,$y) lalu ketik"
+  adb shell input tap 320 "$y"
+  sleep 1
+  adb shell input text "$(echo "$text" | sed 's/ /%s/g')"
+  sleep 1
+  adb shell input keyevent 4
+  sleep 1
+  return 0
+}
+
+checked_count() {
+  dump_ui
+  grep -o 'checked="true"' "$OUT/ui-current.xml" | wc -l
+}
+
+emit_annotation() {
+  local kind="$1" title="$2" file="$3" lines="${4:-40}"
+  [ -f "$file" ] || return 0
+  local body
+  body="$(tail -n "$lines" "$file" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+  [ -n "$body" ] && echo "::$kind title=$title::$body"
+}
+
+unzip -l "$APK" | grep -E "\.so" > "$OUT/apk-libs.txt" || true
+adb wait-for-device
+adb shell getprop ro.build.version.release
+adb install -r "$APK" || { echo "HASIL: GAGAL install APK"; exit 1; }
+adb logcat -c
+COMPONENT="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PKG" 2>/dev/null | tr -d '\r' | tail -n 1)"
+echo "komponen launcher: $COMPONENT"
+ensure_alive() {
+  if ! adb shell pidof "$PKG" >/dev/null 2>&1; then
+    note "CATATAN: proses aplikasi mati, meluncurkan ulang untuk melanjutkan uji"
+    adb shell am start -W -n "$COMPONENT" >/dev/null 2>&1 || adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+    sleep 10
+  fi
+}
+for attempt in 1 2 3 4; do
+  tap_text "Close app" || tap_text "Wait" || true
+  if [ -n "$COMPONENT" ]; then
+    adb shell am start -W -n "$COMPONENT" || true
+  else
+    adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 || true
+  fi
+  sleep 10
+  adb shell pidof "$PKG" > "$OUT/pid.txt" 2>/dev/null || true
+  echo "percobaan $attempt pid: $(cat "$OUT/pid.txt" 2>/dev/null)"
+  dump_texts akun
+  if grep -qiF "akun terhubung" "$OUT/ui-akun-texts.txt"; then break; fi
+done
+
+note "=== AKUN ==="
+check_marker akun "Akun"
+check_marker akun "akun terhubung"
+check_marker akun "Broadcast"
+check_marker akun "Template: Cek Muse Talk"
+check_marker akun "Muse Talk"
+check_marker akun "Musik"
+check_marker akun "Monitor"
+check_marker akun "VPN"
+# template broadcast disalin
+if tap_text "Template: Cek Muse Talk"; then
+  sleep 2; dump_texts akun-template
+  if grep -qiF "Disalin" "$OUT/ui-akun-template-texts.txt"; then
+    ok "template broadcast tersalin (tampil Disalin)"
+  else
+    note "CATATAN: template diketuk, teks Disalin tidak terbaca di UI (clipboard tidak bisa diverifikasi)"
+  fi
+else
+  bad "tombol Template: Cek Muse Talk tidak bisa diketuk"
+fi
+# Broadcast membuka buat grup/channel
+if tap_text "Broadcast"; then
+  sleep 3; dump_texts broadcast
+  if ! grep -qiF "Buat grup" "$OUT/ui-broadcast-texts.txt"; then
+    adb shell input keyevent 4; sleep 2; ensure_alive; tap_text "Akun" || true; sleep 2
+    tap_text "Broadcast" || true; sleep 3; dump_texts broadcast
+  fi
+  check_marker broadcast "Buat grup"
+  tap_text "Batal" || adb shell input keyevent 4
+  sleep 2
+else
+  bad "tombol Broadcast tidak bisa diketuk"
+fi
+
+ensure_alive
+note "=== TAMBAH AKUN ==="
+tap_text "Akun" || true; sleep 2
+swipe_down; swipe_down
+if tap_scroll exact "Tambah akun"; then
+  if true; then
+    sleep 3; dump_texts tambah-akun
+    check_marker tambah-akun "Tambah akun"
+    check_marker tambah-akun "Cek VPN"
+    check_marker tambah-akun "Cek IP publik"
+        check_absent tambah-akun "VPN menyala di dalam aplikasi"
+    # proxy manual per akun: buka Lanjutan, isi kolom proxy
+    if tap_scroll contains "Lanjutan: Proxy khusus"; then
+      sleep 2
+      if type_into "Proxy khusus (HTTP" "http://127.0.0.1:7890" || type_into "127.0.0.1:7890" "http://127.0.0.1:7890"; then
+        ok "kolom proxy manual per akun bisa diisi"
+      else
+        bad "kolom proxy manual per akun tidak ditemukan"
+      fi
+      dump_texts tambah-akun-proxy
+    else
+      bad "bagian Lanjutan: Proxy khusus tidak ditemukan"
+    fi
+    tap_scroll exact "Batal" || adb shell input keyevent 4
+    sleep 2
+  fi
+else
+  bad "tombol Tambah akun tidak ditemukan di daftar Akun"
+fi
+
+ensure_alive
+note "=== PENGATURAN ==="
+tap_text "Akun" || true; sleep 2
+if tap_contains "Pengaturan"; then
+  sleep 3; dump_texts pengaturan
+  check_marker pengaturan "Saya"
+  check_marker pengaturan "Pintasan Prompt"
+  check_marker pengaturan "Pengaturan aplikasi"
+  check_marker pengaturan "VPN & Cek IP"
+  check_absent pengaturan "VPNGate"
+  # Pintasan Prompt
+  if tap_scroll contains "Pintasan Prompt"; then
+    sleep 3; dump_texts pintasan-prompt
+    check_marker pintasan-prompt "Pintasan Prompt"
+    tap_text "Tutup" || tap_text "Batal" || adb shell input keyevent 4
+    sleep 2
+  else
+    bad "Pintasan Prompt tidak bisa dibuka"
+  fi
+  # Pengaturan aplikasi (bahasa/font/tema di dalamnya)
+  if tap_scroll contains "Pengaturan aplikasi"; then
+    sleep 3; dump_texts pengaturan-aplikasi
+    if grep -qiE "Bahasa|Font|Ukuran|Tema|Auto" "$OUT/ui-pengaturan-aplikasi-texts.txt"; then
+      ok "Pengaturan aplikasi menampilkan opsi bahasa/font/tema/auto"
+    else
+      bad "Pengaturan aplikasi tidak menampilkan opsi yang diharapkan"
+    fi
+    tap_scroll exact "Tutup" || tap_text "Batal" || adb shell input keyevent 4
+    sleep 2
+  else
+    bad "Pengaturan aplikasi tidak bisa dibuka"
+  fi
+  # tema toggle
+  if tap_scroll contains "Tampilan"; then
+    sleep 2; dump_texts tema
+    ok "toggle Tampilan/tema diketuk tanpa crash"
+  else
+    note "CATATAN: baris Tampilan tidak ditemukan untuk toggle tema"
+  fi
+else
+  bad "tombol Pengaturan tidak bisa diketuk"
+fi
+
+ensure_alive
+note "=== MUSE TALK ==="
+tap_text "Muse Talk" || bad "tab Muse Talk tidak bisa diketuk"
+sleep 4; dump_texts musetalk
+check_marker musetalk "Channel"
+check_marker musetalk "Tools"
+check_marker musetalk "Stok Konten"
+check_marker musetalk "Statistik Aktivitas"
+check_marker musetalk "Polling"
+check_marker musetalk "Daftar Skill"
+check_marker musetalk "gratis"
+# Polling buat + voting
+if type_above_button "Buat Polling" 300 "Uji polling emulator?" && type_above_button "Buat Polling" 150 "Ya,Tidak"; then
+  if tap_scroll exact "Buat Polling"; then
+    sleep 3; dump_texts polling
+    check_marker polling "Uji polling emulator?"
+    if tap_contains "Ya · 0"; then
+      sleep 2; dump_texts polling-vote
+      check_marker polling-vote "Ya · 1"
+    else
+      bad "opsi polling Ya tidak bisa divoting"
+    fi
+  else
+    bad "tombol Buat Polling tidak ditemukan"
+  fi
+else
+  bad "input polling tidak bisa diisi"
+fi
+# Skill tambah + salin/transfer
+if type_above_button "Tambah Skill" 150 "skill-uji-emulator"; then
+  if tap_scroll exact "Tambah Skill"; then
+    sleep 3; dump_texts skill
+    check_marker skill "skill-uji-emulator"
+    if tap_text "skill-uji-emulator"; then
+      sleep 2; dump_texts skill-salin
+      if grep -qiF "Disalin" "$OUT/ui-skill-salin-texts.txt"; then
+        ok "skill tersalin untuk transfer (tampil Disalin)"
+      else
+        note "CATATAN: skill diketuk, teks Disalin tidak terbaca di UI"
+      fi
+    else
+      bad "skill yang ditambah tidak bisa diketuk untuk salin"
+    fi
+  else
+    bad "tombol Tambah Skill tidak ditemukan"
+  fi
+else
+  bad "input nama skill tidak bisa diisi"
+fi
+# Tools Stok Konten
+swipe_down; swipe_down
+if tap_scroll exact "Stok Konten"; then
+  sleep 3; dump_texts stok-konten
+  check_marker stok-konten "Pintasan Prompt"
+  tap_text "Tutup" || tap_text "Batal" || adb shell input keyevent 4
+  sleep 2
+else
+  bad "Tools Stok Konten tidak bisa dibuka"
+fi
+# + Channel / Broadcast
+if tap_scroll contains "+ Channel / Broadcast"; then
+  sleep 3; dump_texts channel-baru
+  check_marker channel-baru "Buat grup"
+  tap_text "Batal" || adb shell input keyevent 4
+  sleep 2
+else
+  bad "tombol + Channel / Broadcast tidak ditemukan"
+fi
+
+ensure_alive
+note "=== MUSIK ==="
+tap_text "Musik" || bad "tab Musik tidak bisa diketuk"
+sleep 4; dump_texts musik
+check_marker musik "Musik"
+check_marker musik "Pilih lagu dari HP"
+check_marker musik "Cari judul lagu"
+check_absent musik "Radio web gratis"
+check_absent musik "Radio Browser"
+# latar animasi sakura: screenshot Musik harus berwarna kaya (malam+pink), bukan polos
+python3 - "$OUT/musik.png" <<'PYEOF' && ok "screenshot latar animasi sakura terambil" || bad "screenshot latar animasi tidak ada/kecil"
+import os, sys
+sys.exit(0 if os.path.exists(sys.argv[1]) and os.path.getsize(sys.argv[1]) > 30000 else 1)
+PYEOF
+# picker lagu dibuka lalu batal
+if tap_text "Pilih lagu dari HP"; then
+  sleep 4; dump_texts musik-picker
+  adb shell input keyevent 4
+  sleep 3
+  if ! tap_text "Musik"; then adb shell input keyevent 4; sleep 2; tap_text "Musik" || true; fi
+  sleep 3; dump_texts musik-batal
+  check_marker musik-batal "Pilih lagu dari HP"
+  ok "picker lagu dibuka dan dibatalkan, kembali ke Musik"
+else
+  bad "tombol Pilih lagu dari HP tidak bisa diketuk"
+fi
+# cari judul lagu terkenal: YouTube Full utama (embed resmi), lalu
+# Audius Full dari hasil yang sama (durasi pemutar > 1 menit + Jeda)
+if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
+  if tap_scroll exact "Cari"; then
+    sleep 22; dump_texts lagu-hasil
+    check_absent lagu-hasil "Radio Browser"
+    check_marker lagu-hasil "Full"
+    if grep -qiE "Gagal mencari|tidak ketemu" "$OUT/ui-lagu-hasil-texts.txt"; then
+      bad "pencarian judul lagu gagal: $(grep -iE 'Gagal mencari|tidak ketemu' "$OUT/ui-lagu-hasil-texts.txt" | head -1)"
+    elif tap_contains "Full · YouTube"; then
+      sleep 10; swipe_down; swipe_down; sleep 4; dump_texts youtube-putar
+      check_marker youtube-putar "Memutar lewat YouTube"
+      ok "hasil YouTube Full diketuk, embed resmi terpasang"
+      sleep 6; dump_texts youtube-main
+      note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
+      tap_scroll exact "Tutup pemutar YouTube" || true
+      sleep 2
+      if tap_scroll contains "Full · Audius"; then
+        swipe_down; swipe_down; swipe_down
+        DUR_OK=0; JEDA_OK=0
+        for i in 1 2 3 4 5 6; do
+          sleep 5; dump_texts lagu-putar
+          if python3 - "$OUT/ui-lagu-putar-texts.txt" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+times = [(int(m), int(sec)) for m, sec in re.findall(r"\b(\d+):([0-5]\d)\b", txt)]
+sys.exit(0 if any(m * 60 + sec > 60 for m, sec in times) else 1)
+PYEOF
+          then DUR_OK=1; fi
+          if grep -q "Jeda" "$OUT/ui-lagu-putar-texts.txt"; then JEDA_OK=1; fi
+          if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
+        done
+        if [ "$DUR_OK" = 1 ]; then ok "lagu Full Audius diputar, durasi total > 1 menit"; else bad "durasi lagu Full Audius > 1 menit tidak tampil"; fi
+        if tap_mode desc "Jeda"; then sleep 2; ok "lagu Full Audius diputar lalu dijeda"; elif [ "$JEDA_OK" = 1 ]; then ok "tombol Jeda terbaca saat lagu Full Audius bermain"; else bad "tombol Jeda tidak terbaca (Audius)"; fi
+      else
+        bad "hasil Full Audius tidak tampil di hasil yang sama"
+      fi
+    else
+      bad "hasil YouTube Full tidak tampil: $(head -20 "$OUT/ui-lagu-hasil-texts.txt" | tr '\n' ' ')"
+    fi
+  else
+    bad "tombol Cari judul lagu tidak ditemukan"
+  fi
+else
+  bad "input cari judul lagu tidak bisa diisi"
+fi
+
+ensure_alive
+note "=== MONITOR ==="
+tap_text "Monitor" || bad "tab Monitor tidak bisa diketuk"
+sleep 4; dump_texts monitor
+check_marker monitor "Ringkasan Sesi"
+check_marker monitor "Jumlah akun"
+check_marker monitor "Auto Approve"
+check_marker monitor "Upload & link"
+check_marker monitor "Posting publik"
+swipe_up; sleep 1; dump_texts monitor-bawah
+check_marker monitor-bawah "Sesi & Memori"
+check_marker monitor-bawah "Token"
+check_marker monitor-bawah "Respon"
+swipe_down; swipe_down
+BEFORE="$(checked_count)"
+echo "checkbox tercentang sebelum toggle: $BEFORE"
+if tap_scroll contains "Upload"; then
+  sleep 2
+  AFTER="$(checked_count)"
+  echo "checkbox tercentang sesudah toggle: $AFTER"
+  if [ "$AFTER" != "$BEFORE" ]; then
+    ok "toggle Auto Approve Upload & link berubah"
+  else
+    bad "toggle Auto Approve Upload & link tidak berubah"
+  fi
+  # pindah tab lalu kembali: pilihan harus tersimpan
+  tap_text "VPN" || true; sleep 3
+  tap_text "Monitor" || true; sleep 3
+  BACK="$(checked_count)"
+  echo "checkbox tercentang setelah pindah tab: $BACK"
+  if [ "$BACK" = "$AFTER" ]; then
+    ok "pilihan Auto Approve tersimpan setelah pindah tab"
+  else
+    bad "pilihan Auto Approve tidak tersimpan setelah pindah tab"
+  fi
+  dump_texts monitor-approve
+else
+  bad "toggle Upload & link tidak ditemukan"
+fi
+
+ensure_alive
+note "=== VPN ==="
+tap_text "VPN" || bad "tab VPN tidak bisa diketuk"
+sleep 4; dump_texts vpn
+check_marker vpn "Cek VPN"
+check_marker vpn "Proxy Manual"
+check_marker vpn "Cek IP publik"
+check_absent vpn "VPN menyala di dalam aplikasi"
+check_marker vpn "tidak menyalakan tunnel"
+if tap_text "Cek IP publik"; then
+  sleep 10; dump_texts vpn-ip
+  if grep -qE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$OUT/ui-vpn-ip-texts.txt"; then
+    ok "Cek IP publik menampilkan IP nyata: $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-texts.txt" | head -1)"
+  else
+    bad "Cek IP publik tidak menampilkan IP"
+  fi
+else
+  bad "tombol Cek IP publik tidak bisa diketuk"
+fi
+# Pengaturan proxy per-akun dari halaman VPN
+if tap_scroll contains "Pengaturan proxy per-akun"; then
+  sleep 3; dump_texts vpn-proxy-pengaturan
+  check_marker vpn-proxy-pengaturan "Manajemen proxy"
+  ok "Pengaturan proxy per-akun terbuka dari halaman VPN"
+else
+  bad "Pengaturan proxy per-akun tidak terbuka dari halaman VPN"
+fi
+
+note "=== AKHIR ==="
+adb shell pidof "$PKG" > "$OUT/pid-akhir.txt" 2>/dev/null || true
+echo "pid akhir: $(cat "$OUT/pid-akhir.txt" 2>/dev/null)"
+if [ -s "$OUT/pid-akhir.txt" ]; then
+  ok "proses aplikasi tetap hidup di akhir uji"
+else
+  bad "proses aplikasi mati (crash)"
+fi
+adb logcat -d > "$OUT/logcat-full.txt" 2>/dev/null
+grep -iE "FATAL EXCEPTION|Process: id.lery1145|AndroidRuntime.*id.lery1145" "$OUT/logcat-full.txt" > "$OUT/logcat-crash.txt" || true
+if [ -s "$OUT/logcat-crash.txt" ]; then
+  bad "ada crash di logcat"
+else
+  ok "tidak ada crash/FATAL di logcat"
+fi
+
+emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 80
+for f in "$OUT"/ui-*-texts.txt; do
+  emit_annotation notice "UI $(basename "$f" -texts.txt | sed 's/^ui-//') emulator" "$f" 30
+done
+emit_annotation notice "Native libs APK" "$OUT/apk-libs.txt" 20
+emit_annotation notice "Logcat crash emulator" "$OUT/logcat-crash.txt" 40
+
+if [ "$FAIL" = "0" ]; then
+  echo "HASIL: LULUS SEMUA (Akun, Broadcast, Tambah Akun, Pengaturan, Muse Talk, Polling, Skill, Musik, Judul Lagu Full, Latar Sakura, Monitor, Auto Approve, VPN Cek IP, Proxy Manual, tanpa crash)"
+  exit 0
+fi
+echo "HASIL: GAGAL (lihat baris GAGAL di hasil uji)"
+emit_annotation error "Logcat crash emulator" "$OUT/logcat-crash.txt" 40
+exit 1

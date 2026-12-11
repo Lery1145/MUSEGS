@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vpn-check-ip"
+description = "Enables the vpn_check_ip command without any pre-configured scope."
+commands.allow = ["vpn_check_ip"]
+
+[[permission]]
+identifier = "deny-vpn-check-ip"
+description = "Denies the vpn_check_ip command without any pre-configured scope."
+commands.deny = ["vpn_check_ip"]
