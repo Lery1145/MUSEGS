@@ -459,7 +459,7 @@ times = [(int(m), int(sec)) for m, sec in re.findall(r"\b(\d+):([0-5]\d)\b", txt
 sys.exit(0 if any(m * 60 + sec > 60 for m, sec in times) else 1)
 PYEOF
           then DUR_OK=1; fi
-          if grep -q "Jeda" "$OUT/ui-lagu-putar-texts.txt"; then JEDA_OK=1; fi
+          if grep -q "Sedang diputar" "$OUT/ui-lagu-putar-texts.txt"; then JEDA_OK=1; fi
           if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
         done
         if [ "$DUR_OK" = 1 ]; then ok "lagu Full Audius diputar, durasi total > 1 menit"; else bad "durasi lagu Full Audius > 1 menit tidak tampil"; fi
@@ -470,7 +470,7 @@ PYEOF
           ok "tombol Jeda terbaca saat lagu Full Audius bermain"
         else
           swipe_down; swipe_down; swipe_down; sleep 2; dump_texts lagu-jeda-akhir
-          if grep -q "Jeda" "$OUT/ui-lagu-jeda-akhir-texts.txt"; then
+          if grep -q "Sedang diputar" "$OUT/ui-lagu-jeda-akhir-texts.txt"; then
             ok "tombol Jeda terbaca saat lagu Full Audius bermain (cek akhir)"
           else
             bad "tombol Jeda tidak terbaca (Audius)"

@@ -1329,6 +1329,10 @@ function syncMusicDom(): void {
   if (cur) cur.textContent = formatMusicTime(musicAudio.currentTime);
   const total = document.querySelector<HTMLElement>("#music-time-total");
   if (total) total.textContent = formatMusicTime(dur);
+  const playState = document.querySelector<HTMLElement>("#music-playing-state");
+  if (playState) {
+    playState.textContent = musicPlaying ? "Sedang diputar" : musicIndex >= 0 ? "Berhenti" : "";
+  }
   const err = document.querySelector<HTMLElement>("#music-error");
   if (err) {
     err.textContent = musicError;
@@ -7972,6 +7976,7 @@ function renderGramophonePlayer(extraClass = ""): string {
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
           </button>
         </div>
+        <div id="music-playing-state" class="gramophone-note" role="status">${musicPlaying ? "Sedang diputar" : track ? "Berhenti" : ""}</div>
         ${musicTracks.length ? `<div class="gramophone-playlist">${playlist}</div>` : ""}
         <div id="music-error" class="gramophone-error" role="alert" ${musicError ? "" : "hidden"}>${escapeHtml(musicError)}</div>
         ${
