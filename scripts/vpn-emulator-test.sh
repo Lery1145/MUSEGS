@@ -22,8 +22,21 @@ ok() { note "OK: $*"; }
 bad() { note "GAGAL: $*"; FAIL=1; }
 
 dump_ui() {
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb pull /sdcard/ui.xml "$OUT/ui-current.xml" >/dev/null 2>&1
+  # uiautomator kadang crash (FATAL UiAutomation) dan dump gagal/kosong;
+  # coba ulang dengan file lama dihapus supaya tidak membaca UI basi.
+  local i
+  for i in 1 2 3 4; do
+    adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1
+    rm -f "$OUT/ui-current.xml"
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    adb pull /sdcard/ui.xml "$OUT/ui-current.xml" >/dev/null 2>&1
+    if [ -s "$OUT/ui-current.xml" ] && grep -q '<hierarchy' "$OUT/ui-current.xml"; then
+      return 0
+    fi
+    sleep 3
+  done
+  echo "CATATAN: dump UI gagal setelah 4x coba"
+  return 1
 }
 
 # find_xy <mode: exact|contains|desc> <label> -> cetak "x y" bila ketemu
@@ -450,7 +463,19 @@ PYEOF
           if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
         done
         if [ "$DUR_OK" = 1 ]; then ok "lagu Full Audius diputar, durasi total > 1 menit"; else bad "durasi lagu Full Audius > 1 menit tidak tampil"; fi
-        if tap_mode desc "Jeda"; then sleep 2; ok "lagu Full Audius diputar lalu dijeda"; elif [ "$JEDA_OK" = 1 ]; then ok "tombol Jeda terbaca saat lagu Full Audius bermain"; else bad "tombol Jeda tidak terbaca (Audius)"; fi
+        # tombol Jeda bisa di luar viewport / dump sempat gagal: cari sambil scroll
+        if tap_mode desc "Jeda" || tap_scroll desc "Jeda"; then
+          sleep 2; ok "lagu Full Audius diputar lalu dijeda"
+        elif [ "$JEDA_OK" = 1 ]; then
+          ok "tombol Jeda terbaca saat lagu Full Audius bermain"
+        else
+          swipe_down; swipe_down; swipe_down; sleep 2; dump_texts lagu-jeda-akhir
+          if grep -q "Jeda" "$OUT/ui-lagu-jeda-akhir-texts.txt"; then
+            ok "tombol Jeda terbaca saat lagu Full Audius bermain (cek akhir)"
+          else
+            bad "tombol Jeda tidak terbaca (Audius)"
+          fi
+        fi
       else
         bad "hasil Full Audius tidak tampil di hasil yang sama"
       fi
@@ -541,7 +566,20 @@ else
   bad "proses aplikasi mati (crash)"
 fi
 adb logcat -d > "$OUT/logcat-full.txt" 2>/dev/null
-grep -iE "FATAL EXCEPTION|Process: id.lery1145|AndroidRuntime.*id.lery1145" "$OUT/logcat-full.txt" > "$OUT/logcat-crash.txt" || true
+# Hanya crash proses aplikasi yang dihitung. FATAL UiAutomation adalah
+# crash alat uji uiautomator sendiri, bukan crash MUSEGS (proses tetap hidup).
+python3 - "$OUT/logcat-full.txt" "$OUT/logcat-crash.txt" <<'PYEOF'
+import sys
+lines = open(sys.argv[1], encoding="utf-8", errors="ignore").read().splitlines()
+out = []
+for i, line in enumerate(lines):
+    if "FATAL EXCEPTION" in line and "UiAutomation" not in line:
+        block = lines[i:i+30]
+        if any("id.lery1145.musegs" in b for b in block):
+            out.extend(block)
+            out.append("----")
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out) + ("\n" if out else ""))
+PYEOF
 if [ -s "$OUT/logcat-crash.txt" ]; then
   bad "ada crash di logcat"
 else
