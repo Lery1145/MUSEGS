@@ -1290,6 +1290,7 @@ const musicTracks: MusicTrack[] = [];
 let musicIndex = -1;
 let musicPlaying = false;
 let musicError = "";
+let musicLoading = false;
 type WebMusicResult = { title: string; creator: string; album: string; artwork: string; url: string; kind: "youtube" | "full" | "preview"; durationSec: number; videoId?: string };
 let youtubeNow: { videoId: string; title: string; creator: string } | null = null;
 let webMusicQuery = "";
@@ -1331,7 +1332,7 @@ function syncMusicDom(): void {
   if (total) total.textContent = formatMusicTime(dur);
   const playState = document.querySelector<HTMLElement>("#music-playing-state");
   if (playState) {
-    playState.textContent = musicPlaying ? "Sedang diputar" : musicIndex >= 0 ? "Berhenti" : "";
+    playState.textContent = musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : musicIndex >= 0 ? "Berhenti" : "";
   }
   const err = document.querySelector<HTMLElement>("#music-error");
   if (err) {
@@ -1342,6 +1343,7 @@ function syncMusicDom(): void {
 
 function reportMusicPlayError(err: unknown): void {
   musicPlaying = false;
+  musicLoading = false;
   const detail =
     err instanceof Error && err.message ? ` (${err.name}: ${err.message})` : "";
   musicError = `Tidak bisa memutar lagu ini, ketuk Putar lagi.${detail}`;
@@ -1356,6 +1358,8 @@ function playMusicTrack(index: number): void {
     musicAudio.src = track.url;
   }
   musicError = "";
+  musicLoading = true;
+  syncMusicDom();
   void musicAudio.play().catch(reportMusicPlayError);
 }
 
@@ -1368,16 +1372,18 @@ function stepMusicTrack(delta: number): void {
 
 musicAudio.addEventListener("play", () => {
   musicPlaying = true;
+  musicLoading = false;
   musicError = "";
   syncMusicDom();
 });
 musicAudio.addEventListener("error", () => {
   if (musicIndex >= 0) {
-    reportMusicPlayError(new Error("file tidak bisa dimuat"));
+    reportMusicPlayError(new Error(`file tidak bisa dimuat, kode ${musicAudio.error?.code ?? "?"} siap ${musicAudio.readyState} jaringan ${musicAudio.networkState}`));
   }
 });
 musicAudio.addEventListener("pause", () => {
   musicPlaying = false;
+  musicLoading = false;
   syncMusicDom();
 });
 musicAudio.addEventListener("timeupdate", syncMusicDom);
@@ -7986,7 +7992,7 @@ function renderGramophonePlayer(extraClass = ""): string {
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
           </button>
         </div>
-        <div id="music-playing-state" class="gramophone-note" role="status">${musicPlaying ? "Sedang diputar" : track ? "Berhenti" : ""}</div>
+        <div id="music-playing-state" class="gramophone-note" role="status">${musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : track ? "Berhenti" : ""}</div>
         ${musicTracks.length ? `<div class="gramophone-playlist">${playlist}</div>` : ""}
         <div id="music-error" class="gramophone-error" role="alert" ${musicError ? "" : "hidden"}>${escapeHtml(musicError)}</div>
         ${
@@ -10871,6 +10877,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (musicIndex < 0) return;
     if (musicAudio.paused) {
       musicError = "";
+      musicLoading = true;
+      syncMusicDom();
       void musicAudio.play().catch(reportMusicPlayError);
     } else {
       musicAudio.pause();

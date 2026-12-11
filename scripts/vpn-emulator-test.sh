@@ -472,7 +472,7 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
       tap_scroll exact "Tutup pemutar YouTube" || true
       sleep 2
       if tap_safe_contains "Full · Audius"; then
-        swipe_down; swipe_down; swipe_down
+        sleep 3
         DUR_OK=0; JEDA_OK=0
         for i in 1 2 3 4 5 6; do
           sleep 5; dump_texts lagu-putar
@@ -490,7 +490,7 @@ PYEOF
             sleep 3
           fi
           if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
-          if [ "$JEDA_OK" != 1 ]; then swipe_down; sleep 1; fi
+          sleep 2
         done
         if [ "$DUR_OK" = 1 ]; then ok "lagu Full Audius diputar, durasi total > 1 menit"; else bad "durasi lagu Full Audius > 1 menit tidak tampil"; fi
         # tombol Jeda bisa di luar viewport / dump sempat gagal: cari sambil scroll
@@ -503,7 +503,7 @@ PYEOF
           if grep -q "Sedang diputar" "$OUT/ui-lagu-jeda-akhir-texts.txt"; then
             ok "tombol Jeda terbaca saat lagu Full Audius bermain (cek akhir)"
           else
-            bad "tombol Jeda tidak terbaca (Audius): $(grep -iE 'Tidak bisa memutar|Berhenti|Sedang diputar' "$OUT/ui-lagu-jeda-akhir-texts.txt" | head -2 | tr '\n' ' ')"
+            bad "tombol Jeda tidak terbaca (Audius): $(grep -iE 'Tidak bisa memutar|Berhenti|Sedang diputar|Memuat lagu' "$OUT/ui-lagu-jeda-akhir-texts.txt" | head -2 | tr '\n' ' ')"
           fi
         fi
       else
