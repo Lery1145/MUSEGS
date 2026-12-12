@@ -1,99 +1,41 @@
-<p align="center">
-  <img src="assets/banner.webp" alt="MUSEGS — Multi-Agent Account Manager" width="100%" />
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android%2010%2B%20%7C%20Desktop-E05A2B?style=flat-square&logo=rust&logoColor=white" alt="Platform: Android 10+ | Desktop" />
-  <img src="https://img.shields.io/badge/Core-Rust-11161D?style=flat-square&logo=rust&logoColor=white" alt="Core: Rust" />
-  <img src="https://img.shields.io/github/license/Lery1145/MUSEGS?style=flat-square" alt="License" />
-  <img src="https://img.shields.io/github/stars/Lery1145/MUSEGS?style=flat-square" alt="GitHub Stars" />
-</p>
-
 # MUSEGS
 
-**MUSEGS** is an Android-focused (**Android 10+ / API 29**, `arm64-v8a`) multi-account AI assistant manager built with **Tauri 2 + Rust + TypeScript**. It provides **full session isolation**, **fast account switching**, **real-time quota tracking**, **native protocol channels**, **multi-AI collaboration groups**, and **per-account proxy routing**.
+**MUSEGS** adalah aplikasi Android multi-akun Muse dengan tema sakura malam. Beberapa akun Muse bisa masuk dalam satu APK, saling terhubung di grup, dan bekerja berurutan.
 
-> This repository ([`Lery1145/MUSEGS`](https://github.com/Lery1145/MUSEGS)) is a maintained fork of [`ldjx7/multi-agent-account-manager`](https://github.com/ldjx7/multi-agent-account-manager) (Apache-2.0, synced upstream baseline `v0.5.1`).
+## Unduh APK
 
----
+**[Unduh APK terbaru (debug-latest, ARM64)](https://github.com/Lery1145/MUSEGS/releases/download/debug-latest/musegs-android-arm64-debug.apk)**
 
-## Table of Contents
+Cara pasang singkat:
 
-- [Key Additions & Differences vs. Upstream](#key-additions--differences-vs-upstream)
-- [Core Features](#core-features)
-- [Documentation](#documentation)
-- [Building](#building)
-- [License & Attribution](#license--attribution)
+1. Unduh file APK dari link di atas.
+2. Buka file-nya di HP Android, izinkan pemasangan dari sumber ini bila diminta.
+3. Buka MUSEGS, lalu tambah akun Muse kamu sendiri.
 
-## Key Additions & Differences vs. Upstream
+## Preview
 
-| Area | Upstream (`ldjx7/multi-agent-account-manager`) | This Fork (`Lery1145/MUSEGS`) |
-| :--- | :--- | :--- |
-| **App Identity & Android Target** | Upstream desktop/mobile package defaults | Dedicated Android package `id.lery1145.musegs`, `account-session` plugin namespace `id.lery1145.musegs.session`, `minSdkVersion 29` (Android 10+), stripped ARM64 binaries |
-| **Localization & Language** | Chinese-first UI | **Bahasa Indonesia** as the default language (`src/i18n.ts`, `src/locales/id.ts`) with full English parity (`src/locales/en.ts`), translated backend/updater messages, and zero-CJK-leakage coverage |
-| **Group Knowledge Markdown Import** | Manual copy-paste across 4 separate tabs | **Import Markdown** & **Download Template** buttons in the Group Knowledge dialog (`src/groupKnowledgeMarkdown.ts`): parses 1 `.md` file into all 4 sections with an editable preview, character counters, parser warnings, and round-trip template generation |
-| **Member Role Limit & Site Rules Routing** | 120-char member role limit; Site Rules tab only accepts `site_adapters.json` JSON arrays | Raised `member_roles.role` limit to **500 characters** across frontend & Rust; **smart routing** for `# Site Rules` so AI policy prose is automatically added as an `"Aturan Situs"` shared skill (sent to AI members) while valid JSON arrays still update `site_adapters.json` |
-| **Realtime Proxy Pool Preset** | Manual proxy entry | Built-in **Realtime SOCKS5 Preset** (`proxifly/free-proxy-list`) using WebView native fetch with 60s caching, Rust fallback, and country filters (SG, US, All Countries) |
-| **Mobile UX & Theme** | Standard upstream styling | **Lazytrader MD3 theme**, group long-press/delete actions, instant mobile quota sync, Android back-button handling, and disabled startup auto-open webview |
-| **Android Reliability Hardening** | Standard OAuth & storage handling | Foregrounding Android before Dot OAuth token exchange, DoH-by-IP fallback, backup recovery + `fsync` directory durability in `storage.rs`, and state refresh on app resume |
-| **In-App Updater & Changelogs** | Points to upstream releases | Points to `Lery1145/MUSEGS` GitHub Releases (`ci-latest` & tagged releases) with **new-commit-only changelogs** (`before..HEAD`) and an auto-update prompt |
-| **CI/CD & Upstream Tracking** | Upstream workflows | Automated **Build Android ARM64 APK** workflow (`.github/workflows/release.yml` with Gradle cache & GCS Maven mirror) + daily **Upstream Watch** workflow (`.github/workflows/upstream-watch.yml`) |
+| Akun | Muse Talk | Musik | Monitor | VPN |
+| :---: | :---: | :---: | :---: | :---: |
+| ![Layar Akun](docs/preview/akun.svg) | ![Layar Muse Talk](docs/preview/muse-talk.svg) | ![Layar Musik](docs/preview/musik.svg) | ![Layar Monitor](docs/preview/monitor.svg) | ![Layar VPN](docs/preview/vpn.svg) |
+| Akun & Broadcast | Grup & Tinjauan | Gramophone lokal | Sesi, token, RAM | OpenVPN & negara |
 
----
+*Pratinjau tampilan layar aplikasi (tema gelap sakura malam).*
 
-## Core Features
+## Fitur
 
-- **Multi-Provider Support:**
-  - **Muse · Meta:** Native Noise/Protobuf protocol (including media attachments), email detection, quota & extra-quota sync, and Space preview.
-  - **Hark:** PKCE login via system browser, daily & monthly limit sync.
-  - **Cue (`cue.im`):** RPC + Socket.IO streaming, Google OAuth, official Agent sync, and isolated local custom roles.
-  - **ChatGPT · Dot:** OpenAI OAuth PKCE, `aeon` protocol, 5-hour/weekly limits & Credits balance sync.
-  - **Xiaodou:** Phone/verification-code, QR, or Cookie login.
-  - **External APIs / Custom Sites:** OpenAI-compatible endpoints, local CLI agents, and isolated custom HTTPS web providers.
-- **Multi-AI Collaboration Groups:**
-  - Combine multiple accounts/providers in a single group chat with 3 workflow modes: **Parallel**, **Sequential Review**, and **A2A Relay**.
-  - Supports `@member` / `@all` mentions, *Shared Context*, *Shared Skills*, *Member Roles* (up to 500 chars), **Markdown Knowledge Import / Template Download**, and conversation export to Markdown.
-- **Per-Account Proxy Routing (HTTP / SOCKS5 Upstream):**
-  - Route each account through a different HTTP or SOCKS5 proxy (e.g., local Clash/NekoBox/v2rayNG, external proxy servers, or the built-in `proxifly` SOCKS5 preset).
-  - See **[docs/PANDUAN_PROXY_ANDROID.md](docs/PANDUAN_PROXY_ANDROID.md)** for setup details.
-- **Local Storage & Encrypted Sync Bundle:**
-  - All data is stored privately on-device (no external server required).
-  - Manual cross-device export/import (Desktop ↔ Android) via AES-256-GCM encrypted `.maam` bundles.
+- **Akun** — login Gmail di WebView di dalam APK (tidak dilempar ke Chrome), sesi tiap akun terpisah, Broadcast ke semua akun, template pesan, Pengaturan termasuk Pintasan Prompt.
+- **Muse Talk** — grup/channel antar akun Muse, mode Tinjauan (Muse A membuat draf, Muse B memeriksa/melanjutkan, tahap akhir merangkum), Polling, Stok Konten, Daftar Skill & transfer skill.
+- **Musik** — pemutar gramophone di tengah navigasi bawah, memutar berkas lagu lokal dari HP, dengan latar animasi sakura malam, danau, dan Gunung Fuji.
+- **Monitor** — ringkasan sesi, grafik aktivitas 7 hari, Auto Approve per kategori, Sesi & Memori, Token, dan Respon.
+- **VPN** — OpenVPN di dalam APK: impor file `.ovpn` dari server/penyedia mana pun, hubungkan/putuskan, cek IP publik, negara IP saat ini, dan negara server. Login VPNGate terisi otomatis; config server lain memakai kolom nama pengguna/kata sandi manual. Proxy manual per akun juga tersedia.
+- **Tema sakura malam** — navigasi bawah Akun | Muse Talk | Musik | Monitor | VPN, kartu dan header gelap transparan menyatu latar.
 
----
+## Catatan jujur
 
-## Documentation
+- Server contoh bawaan VPNGate bisa penuh atau mati sewaktu-waktu. Bila gagal, pakai tombol **Coba Contoh bawaan 1** atau impor file `.ovpn` dari server lain.
+- Login Gmail asli, Broadcast, dan kerja grup/Tinjauan antar akun nyata memerlukan akun Muse kamu sendiri di HP.
+- Musik hanya memutar berkas lokal dari HP, tanpa streaming.
 
-- **[Android Proxy Setup Guide](docs/PANDUAN_PROXY_ANDROID.md)** — Step-by-step instructions for connecting per-account proxies via Clash, NekoBox, v2rayNG, or external proxies.
-- **[Application Blueprint](docs/BLUEPRINT.md)** — Tauri 2 Mobile architecture, module design, and development roadmap.
+## Kredit & lisensi
 
----
-
-## Building
-
-### Build Android ARM64 APK via GitHub Actions
-
-1. Open the **Actions** tab in [`Lery1145/MUSEGS`](https://github.com/Lery1145/MUSEGS/actions).
-2. Select **Build Android ARM64 APK** (`.github/workflows/release.yml`) and click **Run workflow** (or push to `main` / push a `v*` tag).
-3. Choose `android_variant`:
-   - **`debug`** *(default)* — builds an unsigned/debug-signed test APK without requiring keystore secrets.
-   - **`release`** — builds a signed release APK (requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` secrets).
-4. Download the `.apk` directly from **Releases** (`ci-latest`, `debug-latest`, or `v*`) or from the workflow run **Summary**.
-
-### Local Frontend Verification & Parser Tests
-
-```bash
-npm ci
-npm run build
-node scripts/test-group-knowledge-markdown.mjs
-```
-
----
-
-## License & Attribution
-
-Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)), adapted from [`ldjx7/multi-agent-account-manager`](https://github.com/ldjx7/multi-agent-account-manager).
-
----
-
-<p align="center">Maintained by <a href="https://github.com/Lery1145">Lery</a> · <a href="https://github.com/Lery1145">github.com/Lery1145</a></p>
+MUSEGS adalah fork terpelihara dari [`ldjx7/multi-agent-account-manager`](https://github.com/ldjx7/multi-agent-account-manager) (Apache-2.0), dibangun dengan Tauri 2 + Rust + TypeScript untuk Android ARM64 (`id.lery1145.musegs`).
