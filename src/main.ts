@@ -1291,6 +1291,8 @@ let musicIndex = -1;
 let musicPlaying = false;
 let musicError = "";
 let musicLoading = false;
+let musicWantPlay = false;
+let musicResumeTries = 0;
 type WebMusicResult = { title: string; creator: string; album: string; artwork: string; url: string; kind: "youtube" | "full" | "preview"; durationSec: number; videoId?: string };
 let youtubeNow: { videoId: string; title: string; creator: string } | null = null;
 let webMusicQuery = "";
@@ -1332,7 +1334,7 @@ function syncMusicDom(): void {
   if (total) total.textContent = formatMusicTime(dur);
   const playState = document.querySelector<HTMLElement>("#music-playing-state");
   if (playState) {
-    playState.textContent = musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : musicIndex >= 0 ? "Berhenti" : "";
+    playState.textContent = musicPlaying ? "Sedang diputar" : musicLoading || musicWantPlay ? "Memuat lagu…" : musicIndex >= 0 ? "Berhenti" : "";
   }
   const err = document.querySelector<HTMLElement>("#music-error");
   if (err) {
@@ -1344,6 +1346,7 @@ function syncMusicDom(): void {
 function reportMusicPlayError(err: unknown): void {
   musicPlaying = false;
   musicLoading = false;
+  musicWantPlay = false;
   const detail =
     err instanceof Error && err.message ? ` (${err.name}: ${err.message})` : "";
   musicError = `Tidak bisa memutar lagu ini, ketuk Putar lagi.${detail}`;
@@ -1359,6 +1362,8 @@ function playMusicTrack(index: number): void {
   }
   musicError = "";
   musicLoading = true;
+  musicWantPlay = true;
+  musicResumeTries = 0;
   syncMusicDom();
   void musicAudio.play().catch(reportMusicPlayError);
 }
@@ -1373,6 +1378,7 @@ function stepMusicTrack(delta: number): void {
 musicAudio.addEventListener("play", () => {
   musicPlaying = true;
   musicLoading = false;
+  musicResumeTries = 0;
   musicError = "";
   syncMusicDom();
 });
@@ -1385,6 +1391,18 @@ musicAudio.addEventListener("pause", () => {
   musicPlaying = false;
   musicLoading = false;
   syncMusicDom();
+  // Sebagian WebView/emulator menjeda audio sesaat setelah play (fokus audio).
+  // Kalau pengguna memang ingin memutar dan halaman terlihat, coba lanjutkan.
+  if (musicWantPlay && document.visibilityState === "visible" && musicResumeTries < 5) {
+    musicResumeTries += 1;
+    musicLoading = true;
+    syncMusicDom();
+    window.setTimeout(() => {
+      if (musicWantPlay && musicAudio.paused) {
+        void musicAudio.play().catch(reportMusicPlayError);
+      }
+    }, 800);
+  }
 });
 musicAudio.addEventListener("timeupdate", syncMusicDom);
 musicAudio.addEventListener("loadedmetadata", syncMusicDom);
@@ -1394,15 +1412,18 @@ musicAudio.addEventListener("ended", () => {
     rerenderPreservingScroll();
   } else {
     musicPlaying = false;
+    musicWantPlay = false;
     syncMusicDom();
   }
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" && !musicAudio.paused) {
+    musicWantPlay = false;
     musicAudio.pause();
   }
 });
 window.addEventListener("pagehide", () => {
+  musicWantPlay = false;
   if (!musicAudio.paused) musicAudio.pause();
 });
 let mobileQuickMenuOpen = false;
@@ -1638,6 +1659,7 @@ async function playWebMusicResult(result: WebMusicResult): Promise<void> {
   musicError = "";
   webMusicMessage = "";
   if (result.kind === "youtube" && result.videoId) {
+    musicWantPlay = false;
     if (!musicAudio.paused) musicAudio.pause();
     youtubeNow = { videoId: result.videoId, title: result.title, creator: result.creator };
     rerenderPreservingScroll();
@@ -10878,9 +10900,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (musicAudio.paused) {
       musicError = "";
       musicLoading = true;
+      musicWantPlay = true;
+      musicResumeTries = 0;
       syncMusicDom();
       void musicAudio.play().catch(reportMusicPlayError);
     } else {
+      musicWantPlay = false;
       musicAudio.pause();
     }
   });
