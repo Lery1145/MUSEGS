@@ -1249,6 +1249,60 @@ type VpnStatus = {
 let vpnStatus: VpnStatus = { state: "IDLE", autoStart: true, permissionGranted: false };
 let vpnBusy = false;
 let vpnMessage = "";
+// Negara IP publik + negara server OpenVPN (geolokasi ipapi.co; host
+// diselesaikan dulu lewat dns.google). Gagal lookup = "belum diketahui",
+// tidak pernah ditebak.
+let vpnIpCountryFor = "";
+let vpnIpCountryLabel = "";
+let vpnServerCountryFor = "";
+let vpnServerCountryLabel = "";
+function flagEmoji(code: string): string {
+  const cc = code.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return "";
+  return String.fromCodePoint(...[...cc].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+}
+async function lookupCountryLabel(host: string): Promise<string> {
+  let ip = host.trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && !ip.includes(":")) {
+    const dns = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(ip)}&type=A`);
+    if (!dns.ok) throw new Error("dns gagal");
+    const data = await dns.json() as { Answer?: Array<{ type?: number; data?: string }> };
+    const answer = (data.Answer ?? []).find((a) => a.type === 1 && a.data);
+    if (!answer?.data) throw new Error("host tidak ter-resolve");
+    ip = answer.data;
+  }
+  const resp = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
+  if (!resp.ok) throw new Error("geolokasi gagal");
+  const geo = await resp.json() as { country_code?: string; country_name?: string; error?: boolean };
+  const code = (geo.country_code ?? "").trim().toUpperCase();
+  if (geo.error || !code) throw new Error("negara tidak ada di hasil geolokasi");
+  let name = geo.country_name ?? code;
+  try {
+    name = new Intl.DisplayNames(["id"], { type: "region" }).of(code) ?? name;
+  } catch { /* pakai nama dari layanan */ }
+  const flag = flagEmoji(code);
+  return `${flag ? `${flag} ` : ""}${name} (${code})`;
+}
+function ensureVpnCountries(): void {
+  const ip = vpnStatus.publicIp ?? "";
+  if (ip && ip !== vpnIpCountryFor) {
+    vpnIpCountryFor = ip;
+    vpnIpCountryLabel = "Mencari negara…";
+    void lookupCountryLabel(ip)
+      .then((label) => { if (vpnIpCountryFor === ip) vpnIpCountryLabel = label; })
+      .catch(() => { if (vpnIpCountryFor === ip) vpnIpCountryLabel = "negara belum diketahui"; })
+      .finally(() => { if (mobileTab === "vpn") rerenderPreservingScroll(); });
+  }
+  const host = vpnUseCustom && customVpn ? customVpn.server : vpnProfile().server;
+  if (host && host !== vpnServerCountryFor) {
+    vpnServerCountryFor = host;
+    vpnServerCountryLabel = "Mencari negara…";
+    void lookupCountryLabel(host)
+      .then((label) => { if (vpnServerCountryFor === host) vpnServerCountryLabel = label; })
+      .catch(() => { if (vpnServerCountryFor === host) vpnServerCountryLabel = "negara server belum diketahui"; })
+      .finally(() => { if (mobileTab === "vpn") rerenderPreservingScroll(); });
+  }
+}
 let vpnAutoTried = false;
 
 async function refreshVpnStatus(checkIp = false): Promise<void> {
@@ -1266,6 +1320,7 @@ async function refreshVpnStatus(checkIp = false): Promise<void> {
     else if (prevState === "CONNECTING" && next.state !== "CONNECTING" && next.state !== "CONNECTED") {
       vpnMessage = "OpenVPN terputus sebelum terhubung. Server mungkin penuh/mati atau config ditolak — coba profil/server lain.";
     }
+    ensureVpnCountries();
     if (changed && mobileTab === "vpn") rerenderPreservingScroll();
     if (next.state === "CONNECTED" && !vpnStatus.publicIp && !checkIp) {
       void refreshVpnStatus(true);
@@ -5462,6 +5517,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="musegs-vpn-card musegs-add-vpn">
             <div class="musegs-vpn-status">Cek VPN</div>
             <div class="musegs-vpn-name">IP publik: ${escapeHtml(vpnStatus.publicIp || "Belum dicek")}</div>
+            <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp ? (vpnIpCountryLabel || "Mencari negara…") : "Belum dicek")}</span></div>
             <div class="musegs-vpn-actions">
               <button id="vpn-check-ip-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>Cek IP publik</button>
             </div>
@@ -7719,6 +7775,7 @@ function renderMobileMonitorTab(state: ManagerSnapshot): string {
 }
 
 function renderMobileVpnTab(state: ManagerSnapshot): string {
+  ensureVpnCountries();
   const proxyRows = state.accounts.length === 0
     ? `<div class="musegs-monitor-empty">Belum ada akun. Proxy manual diatur per akun saat menambah akun.</div>`
     : state.accounts.map((acc) => {
@@ -7747,6 +7804,8 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
           <div class="musegs-vpn-status">OpenVPN</div>
           <div class="musegs-vpn-name">${statusLabel}</div>
           <div class="musegs-monitor-row"><span>IP publik</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp || "Belum dicek")}</span></div>
+          <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp ? (vpnIpCountryLabel || "Mencari negara…") : "Belum dicek")}</span></div>
+          <div class="musegs-monitor-row"><span>Negara server</span><span class="musegs-monitor-val">${escapeHtml(vpnServerCountryLabel || "Mencari negara…")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
           <div class="musegs-monitor-note">Impor file .ovpn dari server/penyedia mana pun. Profil bawaan di bawah hanya contoh opsional:</div>
           ${builtinRows}

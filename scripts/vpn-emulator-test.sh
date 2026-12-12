@@ -528,6 +528,10 @@ check_marker vpn "Nama pengguna OpenVPN"
 check_marker vpn "Kata sandi OpenVPN"
 check_marker vpn "Proxy Manual"
 check_marker vpn "Cek IP publik"
+check_marker vpn "Negara IP saat ini"
+check_marker vpn "Negara server"
+sleep 6; dump_texts vpn-negara
+note "negara di layar VPN: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-negara-texts.txt" | head -6 | tr '\n' ' ')"
 check_absent vpn "tidak menyalakan tunnel"
 # IP publik SEBELUM OpenVPN
 IP_BEFORE=""
