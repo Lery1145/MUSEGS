@@ -1210,6 +1210,29 @@ let customVpn: CustomVpnProfile | null = (() => {
   try { const raw = localStorage.getItem("musegs-vpn-custom"); return raw ? JSON.parse(raw) as CustomVpnProfile : null; } catch { return null; }
 })();
 let vpnUseCustom = (() => { try { return localStorage.getItem("musegs-vpn-source") === "custom"; } catch { return false; } })();
+// Profil impor yang terakhir gagal terhubung jangan terpilih lagi saat
+// aplikasi dibuka (pengguna terjebak server mati). Profilnya tetap ada
+// di daftar untuk dipilih manual atau dihapus; pilihan awal pindah ke
+// Contoh bawaan 1.
+let vpnDeleteArmed = false;
+function customVpnKey(): string { return customVpn ? `${customVpn.name}|${customVpn.server}` : ""; }
+function markCustomVpnFailed(): void {
+  if (!vpnUseCustom || !customVpn) return;
+  try { localStorage.setItem("musegs-vpn-custom-failed", customVpnKey()); } catch { /* abaikan */ }
+}
+function clearCustomVpnFailed(): void {
+  try { localStorage.removeItem("musegs-vpn-custom-failed"); } catch { /* abaikan */ }
+}
+if (vpnUseCustom && customVpn) {
+  try {
+    if (localStorage.getItem("musegs-vpn-custom-failed") === customVpnKey()) {
+      vpnUseCustom = false;
+      vpnServerIndex = 0;
+      localStorage.setItem("musegs-vpn-source", "builtin");
+      localStorage.setItem("musegs-vpn-server", "0");
+    }
+  } catch { /* abaikan */ }
+}
 function parseOvpnProfile(name: string, config: string): CustomVpnProfile {
   let server = ""; let port = 1194; let proto = "udp";
   let cipher = ""; let auth = ""; let needsAuth = false;
@@ -1281,10 +1304,16 @@ function flagEmoji(code: string): string {
   if (!/^[A-Z]{2}$/.test(cc)) return "";
   return String.fromCodePoint(...[...cc].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
 }
+async function fetchWithTimeout(url: string, ms = 6000): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch(url, { signal: ctrl.signal }); }
+  finally { window.clearTimeout(timer); }
+}
 async function lookupCountryLabel(host: string): Promise<string> {
   let ip = host.trim();
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && !ip.includes(":")) {
-    const dns = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(ip)}&type=A`);
+    const dns = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(ip)}&type=A`);
     if (!dns.ok) throw new Error("dns gagal");
     const data = await dns.json() as { Answer?: Array<{ type?: number; data?: string }> };
     const answer = (data.Answer ?? []).find((a) => a.type === 1 && a.data);
@@ -1296,7 +1325,7 @@ async function lookupCountryLabel(host: string): Promise<string> {
   let code = "";
   let name = "";
   try {
-    const resp = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`);
+    const resp = await fetchWithTimeout(`https://ipwho.is/${encodeURIComponent(ip)}`);
     if (resp.ok) {
       const geo = await resp.json() as { success?: boolean; country_code?: string; country?: string };
       if (geo.success !== false && geo.country_code) { code = geo.country_code.trim().toUpperCase(); name = geo.country ?? code; }
@@ -1304,7 +1333,7 @@ async function lookupCountryLabel(host: string): Promise<string> {
   } catch { /* coba layanan berikutnya */ }
   if (!code) {
     try {
-      const resp = await fetch(`https://api.country.is/${encodeURIComponent(ip)}`);
+      const resp = await fetchWithTimeout(`https://api.country.is/${encodeURIComponent(ip)}`);
       if (resp.ok) {
         const geo = await resp.json() as { country?: string };
         if (geo.country) { code = geo.country.trim().toUpperCase(); name = code; }
@@ -1312,7 +1341,7 @@ async function lookupCountryLabel(host: string): Promise<string> {
     } catch { /* coba layanan berikutnya */ }
   }
   if (!code) {
-    const resp = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
+    const resp = await fetchWithTimeout(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
     if (!resp.ok) throw new Error("geolokasi gagal");
     const geo = await resp.json() as { country_code?: string; country_name?: string; error?: boolean };
     code = (geo.country_code ?? "").trim().toUpperCase();
@@ -1370,6 +1399,7 @@ async function refreshVpnStatus(checkIp = false): Promise<void> {
     }
     if (next.state === "CONNECTED") {
       vpnFailed = false;
+      if (vpnUseCustom) clearCustomVpnFailed();
       if (prevState !== "CONNECTED") {
         vpnMessage = "";
         if (!checkIp) { vpnStatus.publicIp = undefined; void refreshVpnStatus(true); }
@@ -1378,10 +1408,12 @@ async function refreshVpnStatus(checkIp = false): Promise<void> {
       // Error dari mesin = status akhir gagal, walau state lokal masih
       // CONNECTING. Judul dan kotak error harus konsisten.
       vpnFailed = true;
+      markCustomVpnFailed();
       vpnStatus.state = "IDLE";
       vpnMessage = classifyVpnError(next.error);
     } else if (prevState === "CONNECTING" && next.state !== "CONNECTING") {
       vpnFailed = true;
+      markCustomVpnFailed();
       vpnMessage = classifyVpnError("");
       void refreshVpnStatus(true);
     }
@@ -1443,6 +1475,7 @@ async function startVpn(): Promise<void> {
         "Izin VPN ditolak. Nyalakan lagi lalu pilih Izinkan pada dialog sistem Android.";
     } else if (next.error && next.state !== "CONNECTED") {
       vpnFailed = true;
+      markCustomVpnFailed();
       vpnStatus.state = "IDLE";
       vpnMessage = classifyVpnError(next.error);
     }
@@ -1457,6 +1490,7 @@ async function startVpn(): Promise<void> {
             ? String(err)
             : "";
     vpnFailed = true;
+    markCustomVpnFailed();
     vpnMessage = classifyVpnError(detail);
   } finally {
     vpnBusy = false;
@@ -7902,7 +7936,7 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
           <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(ipCountryLabel)}</span></div>
           <div class="musegs-monitor-row"><span>Negara server</span><span class="musegs-monitor-val">${escapeHtml(vpnServerCountryLabel || "Mencari negara…")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
-          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions"><button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba Contoh bawaan 1</button></div>` : ""}
+          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions"><button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba Contoh bawaan 1</button>${vpnUseCustom && customVpn ? `<button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil ini"}</button>` : ""}</div>` : ""}
           <div class="musegs-monitor-note">Impor file .ovpn dari server/penyedia mana pun. Profil bawaan di bawah hanya contoh opsional:</div>
           ${builtinRows}
           ${customVpn ? `
@@ -7910,6 +7944,7 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
             <span>${escapeHtml(customVpn.name)}</span>
             <span class="musegs-monitor-val">${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}</span>
           </button>` : ""}
+          ${customVpn ? `<div class="musegs-vpn-actions"><button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil terimpor"}</button></div>` : ""}
           ${vpnUseCustom && customVpn ? `<div class="musegs-monitor-note">Profil terimpor: ${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}${customVpn.cipher ? ` · cipher ${escapeHtml(customVpn.cipher)}` : ""}${customVpn.auth ? ` · auth ${escapeHtml(customVpn.auth)}` : ""}</div>` : ""}
           ${customIsVpnGate ? `<div class="musegs-monitor-note">Profil VPNGate: login terisi otomatis untuk VPNGate, kolom di bawah boleh kosong.</div>` : ""}
           <label class="musegs-monitor-note" for="vpn-username-input">Nama pengguna OpenVPN (bila diminta server)</label>
@@ -10719,6 +10754,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (!Number.isInteger(idx) || (idx === vpnServerIndex && !vpnUseCustom)) return;
         vpnServerIndex = idx;
         vpnUseCustom = false;
+        vpnDeleteArmed = false;
         try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
         try {
           localStorage.setItem("musegs-vpn-server", String(idx));
@@ -10735,6 +10771,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#vpn-try-builtin1-btn")?.addEventListener("click", () => {
     vpnServerIndex = 0;
     vpnUseCustom = false;
+    vpnDeleteArmed = false;
     try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
     try { localStorage.setItem("musegs-vpn-server", "0"); } catch { /* abaikan */ }
     vpnMessage = "";
@@ -10818,8 +10855,39 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#vpn-import-btn")?.addEventListener("click", () => {
     document.querySelector<HTMLInputElement>("#vpn-ovpn-input")?.click();
   });
+  document.querySelectorAll<HTMLElement>("[data-vpn-delete-custom]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!customVpn) return;
+      if (!vpnDeleteArmed) {
+        vpnDeleteArmed = true;
+        vpnMessage = `Yakin hapus profil terimpor ${customVpn.name}? Ketuk tombol hapus sekali lagi untuk menghapusnya dari aplikasi.`;
+        rerenderPreservingScroll();
+        return;
+      }
+      customVpn = null;
+      vpnUseCustom = false;
+      vpnDeleteArmed = false;
+      vpnServerIndex = 0;
+      try {
+        localStorage.removeItem("musegs-vpn-custom");
+        localStorage.removeItem("musegs-vpn-custom-failed");
+        localStorage.setItem("musegs-vpn-source", "builtin");
+        localStorage.setItem("musegs-vpn-server", "0");
+      } catch { /* abaikan */ }
+      vpnFailed = false;
+      vpnStatus = { ...vpnStatus, error: undefined };
+      vpnServerCountryFor = "";
+      vpnServerCountryLabel = "";
+      vpnMessage = "Profil terimpor dihapus. Pilihan pindah ke Contoh bawaan 1.";
+      ensureVpnCountries();
+      rerenderPreservingScroll();
+      void refreshVpnStatus(true);
+    });
+  });
   document.querySelector("#vpn-custom-select")?.addEventListener("click", () => {
     vpnUseCustom = true;
+    vpnDeleteArmed = false;
+    clearCustomVpnFailed();
     try { localStorage.setItem("musegs-vpn-source", "custom"); } catch { /* abaikan */ }
     vpnMessage = "";
     vpnFailed = false;
@@ -10832,6 +10900,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const text = await file.text();
       customVpn = parseOvpnProfile(file.name, text);
       vpnUseCustom = true;
+      vpnDeleteArmed = false;
+      clearCustomVpnFailed();
       try {
         localStorage.setItem("musegs-vpn-custom", JSON.stringify(customVpn));
         localStorage.setItem("musegs-vpn-source", "custom");

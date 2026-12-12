@@ -615,11 +615,35 @@ if tap_safe_exact "Impor file .ovpn"; then
         if grep -qiE "tidak menjawab|auth ditolak|config ditolak" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "error server VPNGate lama spesifik tampil"; else bad "error VPNGate lama tidak spesifik"; fi
         if grep -qiF "OpenVPN menghubungkan" "$OUT/ui-vpn-vpngate-status-texts.txt"; then bad "status menghubungkan tampil bersamaan error gagal"; else ok "status akhir konsisten gagal, tidak ada menghubungkan bersamaan error"; fi
         check_absent vpn-vpngate-status "Belum dicek"
-        if tap_safe_exact "Coba Contoh bawaan 1"; then
-          ok "tombol Coba Contoh bawaan 1 diketuk, menghubungkan profil bawaan"
-          FALLBACK_STARTED=1
+        # Aksi di kotak error: Hapus profil ini + Coba Contoh bawaan 1.
+        if grep -qiF "Hapus profil ini" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi Hapus profil ini tampil di kotak error profil gagal"; else bad "aksi Hapus profil ini tidak tampil di kotak error"; fi
+        if grep -qiF "Coba Contoh bawaan 1" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi Coba Contoh bawaan 1 tampil di kotak error"; else bad "aksi Coba Contoh bawaan 1 tidak tampil"; fi
+        # Hapus profil impor yang gagal: ketuk Hapus profil ini, lalu
+        # konfirmasi Yakin hapus profil ini.
+        if tap_safe_exact "Hapus profil ini"; then
+          sleep 3; dump_texts vpn-hapus-konfirmasi
+          if tap_safe_exact "Yakin hapus profil ini"; then
+            sleep 4; dump_texts vpn-hapus
+            if grep -qiF "Profil terimpor dihapus" "$OUT/ui-vpn-hapus-texts.txt"; then ok "profil terimpor yang gagal berhasil dihapus"; else bad "pesan profil terhapus tidak tampil: $(head -15 "$OUT/ui-vpn-hapus-texts.txt" | tr '\n' ' ')"; fi
+            check_absent vpn-hapus "vpngate_server-mati"
+            check_absent vpn-hapus "Hapus profil terimpor"
+            # Buka ulang aplikasi: profil terhapus tidak boleh muncul lagi,
+            # pilihan harus Contoh bawaan 1.
+            adb shell am force-stop "$PKG" || true
+            sleep 2
+            adb shell am start -W -n "$COMPONENT" >/dev/null 2>&1 || adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+            sleep 10; dump_texts vpn-buka-ulang-akun
+            tap_text "VPN" || true
+            sleep 5; dump_texts vpn-buka-ulang
+            swipe_up; swipe_up; sleep 2; dump_texts vpn-buka-ulang-scroll
+            if grep -qiF "vpngate_server-mati" "$OUT/ui-vpn-buka-ulang-texts.txt" "$OUT/ui-vpn-buka-ulang-scroll-texts.txt"; then bad "profil terhapus muncul lagi setelah buka ulang aplikasi"; else ok "profil terhapus tidak muncul lagi setelah buka ulang aplikasi"; fi
+            if grep -qiF "Hapus profil terimpor" "$OUT/ui-vpn-buka-ulang-texts.txt" "$OUT/ui-vpn-buka-ulang-scroll-texts.txt"; then bad "tombol Hapus profil terimpor masih tampil padahal tidak ada profil impor"; else ok "tidak ada profil impor: tombol hapus tidak tampil setelah buka ulang"; fi
+            swipe_down; swipe_down; swipe_down; swipe_down
+          else
+            bad "konfirmasi Yakin hapus profil ini tidak bisa diketuk"
+          fi
         else
-          bad "tombol Coba Contoh bawaan 1 tidak bisa diketuk"
+          bad "tombol Hapus profil ini tidak bisa diketuk"
         fi
       else
         bad "status VPNGate lama tidak mencapai terhubung/gagal dalam batas uji"
