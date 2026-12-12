@@ -481,6 +481,11 @@ check_marker monitor "Jumlah akun"
 check_marker monitor "Auto Approve"
 check_marker monitor "Upload & link"
 check_marker monitor "Posting publik"
+# Tema malam sakura: semua label nav bawah tampil di Monitor + screenshot ada
+for nav_label in "Akun" "Muse Talk" "Musik" "Monitor" "VPN"; do
+  check_marker monitor "$nav_label"
+done
+if [ -s "$OUT/monitor.png" ]; then ok "screenshot Monitor tema malam terambil"; else bad "screenshot Monitor tidak ada"; fi
 swipe_up; sleep 1; dump_texts monitor-bawah
 check_marker monitor-bawah "Sesi & Memori"
 check_marker monitor-bawah "Token"

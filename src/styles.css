@@ -11392,3 +11392,261 @@ html, body {
 .musegs-vpn-card .musegs-monitor-empty, .musegs-monitor-card .musegs-monitor-empty { color:rgba(247,241,255,.68); }
 .musegs-vpn-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
 .musegs-home-me { color:#4ade80; }
+
+/* === MUSEGS tema malam sakura FINAL (12 Des): menang atas aturan
+   .wx-mobile putih yang lebih spesifik + kartu Monitor yang class-nya
+   .musegs-monitor-section (bukan -card). Semua halaman mobile + modal
+   gelap transparan menyatu latar sakura; nav bawah terbaca. === */
+:root {
+  --rail-bg: rgba(10, 14, 46, 0.82);
+  --rail-hover: rgba(255, 183, 197, 0.14);
+  --rail-active: rgba(22, 163, 74, 0.28);
+  --list-bg: rgba(10, 14, 46, 0.55);
+  --stage-bg: rgba(10, 14, 46, 0.55);
+  --card-hover: rgba(255, 183, 197, 0.12);
+  --card-active: rgba(22, 163, 74, 0.22);
+  --card-active-border: #4ade80;
+  --border: rgba(255, 183, 197, 0.26);
+  --border-strong: rgba(255, 183, 197, 0.45);
+  --text-main: #f7f1ff;
+  --text-sub: rgba(247, 241, 255, 0.78);
+  --text-muted: rgba(247, 241, 255, 0.58);
+  --primary: #f59e0b;
+  --primary-hover: #d97706;
+  --primary-soft: rgba(245, 158, 11, 0.18);
+  --online: #4ade80;
+  --danger: #f87171;
+  --danger-hover: #ef4444;
+  --danger-soft: rgba(220, 38, 38, 0.2);
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --warn-border: rgba(251, 191, 36, 0.55);
+  --warn-text: #fcd34d;
+  --md-sys-color-surface: rgba(13, 17, 52, 0.78);
+  --md-sys-color-surface-container-lowest: rgba(13, 17, 52, 0.78);
+  --md-sys-color-surface-container-low: rgba(13, 17, 52, 0.72);
+  --md-sys-color-surface-container: rgba(20, 24, 66, 0.78);
+  --md-sys-color-surface-container-high: rgba(28, 32, 80, 0.82);
+  --md-sys-color-surface-container-highest: rgba(36, 40, 94, 0.86);
+  color: #f7f1ff;
+}
+.wx-mobile {
+  --wx-mob-bg: transparent;
+  --wx-mob-bar: rgba(10, 14, 46, 0.86);
+  --wx-mob-surface: rgba(13, 17, 52, 0.78);
+  --wx-mob-hover: rgba(255, 183, 197, 0.12);
+  --wx-mob-active: rgba(22, 163, 74, 0.24);
+  --wx-mob-divider: rgba(255, 183, 197, 0.2);
+  --wx-mob-search-bg: rgba(5, 8, 32, 0.72);
+  --wx-mob-text: #f7f1ff;
+  --wx-mob-sub: rgba(247, 241, 255, 0.78);
+  --wx-mob-muted: rgba(247, 241, 255, 0.58);
+  --wx-mob-accent: #4ade80;
+  --wx-mob-bubble-user: #166534;
+  --wx-mob-bubble-user-text: #f0fdf4;
+  --wx-mob-bubble-ai: rgba(20, 24, 66, 0.9);
+  --wx-mob-composer-bg: rgba(10, 14, 46, 0.92);
+  --wx-text: #f7f1ff;
+  --wx-text-sub: rgba(247, 241, 255, 0.78);
+  --wx-text-muted: rgba(247, 241, 255, 0.58);
+  --wx-border: rgba(255, 183, 197, 0.22);
+  --wx-list-active: rgba(255, 183, 197, 0.12);
+  --wx-accent: #4ade80;
+  background: transparent;
+  color: #f7f1ff;
+}
+/* Header + nav bawah: gelap kaca, semua label terbaca */
+.wx-mobile .wx-mob-header,
+.wx-mobile .mobile-im-header,
+.wx-mobile .mobile-bottom-nav {
+  background: rgba(10, 14, 46, 0.88);
+  border-color: rgba(255, 183, 197, 0.24);
+  color: #f7f1ff;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.wx-mobile .wx-mob-header .mobile-im-title,
+.wx-mobile .mobile-im-title { color: #f7f1ff; }
+.wx-mobile .mobile-bottom-nav {
+  border-top: 1px solid rgba(255, 183, 197, 0.3);
+  box-shadow: 0 -8px 24px rgba(2, 4, 24, 0.45);
+}
+.wx-mobile .mobile-bottom-nav .mobile-nav-item { color: rgba(247, 241, 255, 0.8); }
+.wx-mobile .mobile-bottom-nav .mobile-nav-item .mobile-nav-label { color: rgba(247, 241, 255, 0.85); }
+.wx-mobile .mobile-bottom-nav .mobile-nav-item.active,
+.wx-mobile .mobile-bottom-nav .mobile-nav-item.active .mobile-nav-label { color: #4ade80; }
+.wx-mobile .mobile-bottom-nav .mobile-nav-item-music .mobile-nav-label { color: #fbbf24; }
+.wx-mobile .mobile-bottom-nav .mobile-nav-item-music.active .mobile-nav-label { color: #4ade80; }
+.wx-mobile .mobile-nav-music-disc { border-color: rgba(10, 14, 46, 0.95); }
+.wx-mobile .mobile-plus-btn,
+.wx-mobile .ghost-icon-btn,
+.wx-mobile .action-icon-btn { color: #f7f1ff; }
+/* Kartu semua halaman: kaca gelap, bukan putih besar */
+.wx-mobile .musegs-monitor-section,
+.wx-mobile .musegs-vpn-card,
+.wx-mobile .musenatix-hub,
+.wx-mobile .musenatix-summary,
+.wx-mobile .gramophone-wrap,
+.wx-mobile .me-profile-card,
+.wx-mobile .me-section,
+.wx-mobile .qq-section,
+.wx-mobile .qq-section-body,
+.wx-mobile .musegs-tile {
+  background: rgba(13, 17, 52, 0.76);
+  border: 1px solid rgba(255, 183, 197, 0.26);
+  border-radius: 20px;
+  color: #f7f1ff;
+  box-shadow: 0 14px 34px rgba(2, 4, 24, 0.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.wx-mobile .musegs-monitor-title,
+.wx-mobile .musegs-vpn-name,
+.wx-mobile .musenatix-hub-title,
+.wx-mobile .musenatix-summary-main,
+.wx-mobile .me-profile-name,
+.wx-mobile .qq-section-title,
+.wx-mobile .musegs-tile-value { color: #fff7ed; }
+.wx-mobile .musegs-monitor-row,
+.wx-mobile .musenatix-toggle-row,
+.wx-mobile .me-cell,
+.wx-mobile .musegs-tile-label { color: #f7f1ff; }
+.wx-mobile .musegs-monitor-val,
+.wx-mobile .me-cell-val,
+.wx-mobile .me-cell-sub,
+.wx-mobile .me-profile-sub,
+.wx-mobile .musegs-tile-sub,
+.wx-mobile .musenatix-summary-sub,
+.wx-mobile .musenatix-bar-label { color: rgba(247, 241, 255, 0.72); }
+.wx-mobile .musegs-monitor-empty,
+.wx-mobile .musegs-monitor-note,
+.wx-mobile .musenatix-note,
+.wx-mobile .musenatix-chip-empty,
+.wx-mobile .me-section-title,
+.wx-mobile .musegs-vpn-status { color: rgba(247, 241, 255, 0.68); }
+.wx-mobile .mini-link-btn { color: #fbbf24; }
+.wx-mobile .musenatix-bar { background: #22c55e; }
+.wx-mobile .musenatix-bar-val { color: #f7f1ff; }
+.wx-mobile .musenatix-toggle-row input,
+.wx-mobile .musegs-vpn-autostart input { accent-color: #22c55e; }
+/* Daftar akun/chat/grup */
+.wx-mobile .wx-mob-chat-list,
+.wx-mobile .wx-mob-chat-row,
+.wx-mobile .im-chat-list,
+.wx-mobile .im-chat-row,
+.wx-mobile .qq-group-item,
+.wx-mobile .qq-ext-item,
+.wx-mobile .account-row,
+.wx-mobile .group-row {
+  background: rgba(13, 17, 52, 0.66);
+  color: #f7f1ff;
+  border-color: rgba(255, 183, 197, 0.18);
+}
+.wx-mobile .wx-chat-name,
+.wx-mobile .im-chat-name,
+.wx-mobile .account-alias { color: #f7f1ff; }
+.wx-mobile .wx-chat-preview,
+.wx-mobile .im-chat-preview,
+.wx-mobile .group-row-meta { color: rgba(247, 241, 255, 0.7); }
+.wx-mobile .wx-chat-time,
+.wx-mobile .me-cell-arrow,
+.wx-mobile .qq-chevron { color: rgba(247, 241, 255, 0.55); }
+.wx-mobile .me-cell { border-bottom-color: rgba(255, 183, 197, 0.16); }
+.wx-mobile .empty-list,
+.wx-mobile .qq-empty-hint { color: rgba(247, 241, 255, 0.72); }
+/* Pencarian, filter, chip */
+.wx-mobile .wx-mob-search-bar,
+.wx-mobile .mobile-search-bar {
+  background: rgba(10, 14, 46, 0.72);
+  border-color: rgba(255, 183, 197, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.wx-mobile .mobile-search-input,
+.wx-mobile .wx-search-input { color: #f7f1ff; }
+.wx-mobile .mobile-search-input::placeholder,
+.wx-mobile .wx-search-input::placeholder { color: rgba(247, 241, 255, 0.55); }
+.wx-mobile .wx-chat-filter-bar.is-mobile { background: rgba(10, 14, 46, 0.66); }
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill,
+.wx-mobile .musenatix-chip {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f7f1ff;
+  border-color: rgba(255, 183, 197, 0.34);
+}
+.wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: #16a34a;
+  color: #ffffff;
+}
+.wx-mobile .qq-head-add-btn,
+.wx-mobile .qq-head-manage-btn {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f7f1ff;
+  border-color: rgba(255, 183, 197, 0.3);
+}
+/* Input + tombol di semua halaman mobile */
+.wx-mobile .modal-input,
+.wx-mobile .modal-textarea,
+.wx-mobile .modal-select,
+.wx-mobile .musenatix-input,
+.wx-mobile .gramophone-web-input {
+  background: rgba(5, 8, 32, 0.72);
+  border-color: rgba(255, 183, 197, 0.34);
+  color: #f7f1ff;
+}
+.wx-mobile .modal-input::placeholder,
+.wx-mobile .modal-textarea::placeholder,
+.wx-mobile .musenatix-input::placeholder { color: rgba(247, 241, 255, 0.5); }
+.wx-mobile .modal-input:focus,
+.wx-mobile .modal-textarea:focus {
+  background: rgba(5, 8, 32, 0.9);
+  border-color: #f59e0b;
+}
+.wx-mobile .btn {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 183, 197, 0.36);
+  color: #f7f1ff;
+}
+.wx-mobile .btn:hover { background: rgba(255, 183, 197, 0.18); }
+.wx-mobile .btn.primary {
+  background: #16a34a;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+.wx-mobile .btn.primary:hover { background: #15803d; }
+.wx-mobile .btn.danger { background: #991b1b; border-color: #ef4444; color: #ffffff; }
+.wx-mobile .count-badge,
+.wx-mobile .group-count-pill {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(247, 241, 255, 0.85);
+}
+/* Modal / pengaturan / tambah akun / broadcast (di luar .wx-mobile) */
+.modal-card {
+  background: rgba(13, 17, 52, 0.96);
+  border-color: rgba(255, 183, 197, 0.3);
+  color: #f7f1ff;
+  box-shadow: 0 18px 44px rgba(2, 4, 24, 0.6);
+}
+.modal-title { color: #fff7ed; }
+.modal-desc,
+.modal-hint { color: rgba(247, 241, 255, 0.72); }
+.modal-input,
+.modal-textarea,
+.modal-select {
+  background: rgba(5, 8, 32, 0.78);
+  border-color: rgba(255, 183, 197, 0.36);
+  color: #f7f1ff;
+}
+.modal-input::placeholder,
+.modal-textarea::placeholder { color: rgba(247, 241, 255, 0.5); }
+.modal-input:focus,
+.modal-textarea:focus {
+  background: rgba(5, 8, 32, 0.94);
+  border-color: #f59e0b;
+}
+.modal-card .btn {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 183, 197, 0.36);
+  color: #f7f1ff;
+}
+.modal-card .btn.primary { background: #16a34a; border-color: #22c55e; color: #ffffff; }
+.modal-card .btn.danger { background: #991b1b; border-color: #ef4444; color: #ffffff; }
+.modal-card select option { background: #0d1134; color: #f7f1ff; }
