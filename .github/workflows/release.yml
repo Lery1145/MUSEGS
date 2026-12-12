@@ -259,12 +259,12 @@ jobs:
           notes="Build debug ARM64 otomatis dari commit \`${GITHUB_SHA}\` ($(date -u +"%Y-%m-%d %H:%M:%S UTC"))."
           if gh release view debug-latest >/dev/null 2>&1; then
             gh release upload debug-latest "$apk_file" --clobber
-            gh release edit debug-latest --prerelease --title "MUSEGS (Debug ARM64)" --notes "$notes"
+            gh release edit debug-latest --latest --prerelease=false --title "MUSEGS v1.0.0 (Android ARM64)" --notes "$notes"
           else
             gh release create debug-latest "$apk_file" \
-              --prerelease \
+              --latest \
               --target "$GITHUB_SHA" \
-              --title "MUSEGS (Debug ARM64)" \
+              --title "MUSEGS v1.0.0 (Android ARM64)" \
               --notes "$notes"
           fi
           {
