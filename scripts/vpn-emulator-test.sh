@@ -733,10 +733,11 @@ elif tap_scroll contains "Contoh bawaan 1" && tap_safe_exact "Hubungkan OpenVPN"
 else
   bad "tombol Hubungkan OpenVPN tidak bisa diketuk"
 fi
-swipe_down; swipe_down; swipe_down; swipe_down; swipe_down; swipe_down
+sleep 6
+swipe_down; swipe_down; swipe_down; swipe_down; swipe_down; swipe_down; swipe_down; swipe_down
 sleep 2; dump_texts vpn-final-pos
 note "posisi akhir VPN: $(head -12 "$OUT/ui-vpn-final-pos-texts.txt" | tr '\n' ' ')"
-if tap_safe_exact "Cek IP publik"; then
+if tap_safe_exact "Cek IP publik" || { swipe_up; swipe_up; tap_safe_exact "Cek IP publik"; } || { swipe_down; swipe_down; swipe_down; tap_safe_exact "Cek IP publik"; }; then
   sleep 10; dump_texts vpn-ip
   note "negara IP akhir: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-ip-texts.txt" | head -6 | tr '\n' ' ')"
   IP_FINAL="$(extract_public_ip "$OUT/ui-vpn-ip-texts.txt")"
@@ -751,7 +752,7 @@ else
   bad "tombol Cek IP publik tidak bisa diketuk"
 fi
 # Pengaturan proxy per-akun dari halaman VPN
-if tap_scroll contains "Pengaturan proxy per-akun"; then
+if tap_scroll contains "Pengaturan proxy per-akun" || { swipe_down; swipe_down; swipe_down; tap_scroll contains "Pengaturan proxy per-akun"; }; then
   sleep 3; dump_texts vpn-proxy-pengaturan
   check_marker vpn-proxy-pengaturan "Manajemen proxy"
   ok "Pengaturan proxy per-akun terbuka dari halaman VPN"
@@ -792,7 +793,9 @@ adb logcat -d > "$OUT/logcat-vpn.txt" 2>/dev/null || true
 grep -iE "MUSEGS_VPN|VpnStatusLog|AUTH_FAILED|DECRYPT|TLS Error|cipher|PUSH_REPLY|Connection reset|handshake|Transport Error|Session invalidated|bad cipher" "$OUT/logcat-vpn.txt" | grep -vE "updateState|initDependencies|showNotification" | tail -60 > "$OUT/logcat-vpn-ringkas.txt" || true
 # Annotation GitHub dibatasi; log OpenVPN + hasil uji harus paling depan.
 emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 60
-emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 80
+grep -E "^GAGAL" "$RESULTS" > "$OUT/hasil-gagal.txt" || true
+emit_annotation error "Baris GAGAL uji emulator" "$OUT/hasil-gagal.txt" 20
+emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 120
 
 if [ "$FAIL" = "0" ]; then
   echo "HASIL: LULUS SEMUA (Akun, Broadcast, Tambah Akun, Pengaturan, Muse Talk, Polling, Skill, Musik, Judul Lagu Full, Latar Sakura, Monitor, Auto Approve, VPN OpenVPN+Impor+Cek IP, Proxy Manual, tanpa crash)"

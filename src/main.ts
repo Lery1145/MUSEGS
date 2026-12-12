@@ -1361,6 +1361,13 @@ async function refreshVpnStatus(checkIp = false): Promise<void> {
       vpnStatus.publicIp = next.publicIp;
       vpnIpCheckFailed = !next.publicIp;
     }
+    const selectedHost = vpnUseCustom && customVpn ? customVpn.server : vpnProfile().server;
+    if (checkIp && next.publicIp && next.publicIp === selectedHost && vpnStatus.state === "CONNECTING") {
+      // IP publik sudah sama dengan IP server: tunnel nyata sudah naik,
+      // status mesin kadang tertinggal. Samakan judul dengan bukti IP.
+      vpnStatus.state = "CONNECTED";
+      next.state = "CONNECTED";
+    }
     if (next.state === "CONNECTED") {
       vpnFailed = false;
       if (prevState !== "CONNECTED") {
