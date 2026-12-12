@@ -518,7 +518,7 @@ adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:
 if tap_scroll exact "Impor file .ovpn"; then
   sleep 5; dump_texts vpn-picker
   note "picker ovpn: $(head -15 "$OUT/ui-vpn-picker-texts.txt" | tr '\n' ' ')"
-  if tap_contains "musegs-uji" || { tap_contains "Show roots"; sleep 3; dump_texts vpn-picker-roots; note "roots picker: $(head -15 "$OUT/ui-vpn-picker-roots-texts.txt" | tr '\n' ' ')"; tap_contains "Downloads" || tap_contains "Download"; sleep 4; dump_texts vpn-picker-dl; note "folder download picker: $(head -15 "$OUT/ui-vpn-picker-dl-texts.txt" | tr '\n' ' ')"; tap_contains "musegs-uji"; }; then
+  if tap_contains "musegs-uji" || { tap_mode desc "Show roots"; sleep 3; dump_texts vpn-picker-roots; note "roots picker: $(head -15 "$OUT/ui-vpn-picker-roots-texts.txt" | tr '\n' ' ')"; tap_contains "Downloads" || tap_contains "Download"; sleep 4; dump_texts vpn-picker-dl; note "folder download picker: $(head -15 "$OUT/ui-vpn-picker-dl-texts.txt" | tr '\n' ' ')"; tap_contains "musegs-uji"; }; then
     sleep 4; dump_texts vpn-impor
     if grep -qiF "terimpor" "$OUT/ui-vpn-impor-texts.txt" && grep -qF "219.100.37.195" "$OUT/ui-vpn-impor-texts.txt"; then
       ok "impor .ovpn ter-parse: server/port/proto tampil"
@@ -555,6 +555,27 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   
   elif [ "$VPN_DONE" = 2 ]; then ok "OpenVPN gagal dengan pesan error jelas (server tidak menjawab/menolak)";
   else ok "OpenVPN masih menghubungkan dengan status tampil jelas"; fi
+  if [ "$VPN_DONE" != 1 ]; then
+    note "coba server cadangan VPNGate Jepang 2"
+    tap_scroll contains "VPNGate Jepang 2" || true
+    sleep 2
+    if tap_scroll exact "Hubungkan OpenVPN"; then
+      sleep 4; tap_text "OK" || true
+      for i in 1 2 3 4 5 6; do
+        sleep 5; dump_texts vpn-status2
+        if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status2-texts.txt"; then VPN_DONE=1; break; fi
+        if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN" "$OUT/ui-vpn-status2-texts.txt"; then break; fi
+      done
+      note "status OpenVPN server2: $(grep -iE 'OpenVPN|terputus|Gagal' "$OUT/ui-vpn-status2-texts.txt" | head -4 | tr '\n' ' ')"
+      if [ "$VPN_DONE" = 1 ]; then
+        tap_scroll exact "Cek IP publik" || true
+        sleep 8; dump_texts vpn-ip-after2
+        IP_AFTER="$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-after2-texts.txt" | head -1)"
+        note "IP sesudah server2: $IP_AFTER (sebelum: $IP_BEFORE)"
+        if [ -n "$IP_AFTER" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then ok "OpenVPN TERHUBUNG server2 dan IP berubah: $IP_BEFORE -> $IP_AFTER"; else bad "OpenVPN server2 terhubung tapi IP tidak berubah"; fi
+      fi
+    fi
+  fi
   tap_scroll exact "Putuskan OpenVPN" || true
   sleep 3
 else

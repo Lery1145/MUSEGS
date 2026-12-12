@@ -7728,7 +7728,7 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
             <span>${escapeHtml(customVpn.name)}</span>
             <span class="musegs-monitor-val">${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}</span>
           </button>` : ""}
-          <input id="vpn-ovpn-input" type="file" accept=".ovpn,text/plain" hidden />
+          <input id="vpn-ovpn-input" type="file" accept="*/*" hidden />
           <div class="musegs-vpn-actions">
             <button id="vpn-import-btn" class="btn" type="button">Impor file .ovpn</button>
             ${connected || connecting

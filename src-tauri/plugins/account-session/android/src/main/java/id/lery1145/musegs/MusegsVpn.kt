@@ -148,9 +148,8 @@ object MusegsVpn {
         }
         val extra = mutableListOf(
             "",
-            "cipher AES-128-CBC",
-            "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:AES-128-CBC",
-            "data-ciphers-fallback AES-128-CBC",
+            "cipher CHACHA20-POLY1305",
+            "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM",
             "remote-cert-tls server",
             "dhcp-option DNS 1.1.1.1",
             "dhcp-option DNS 8.8.8.8",
@@ -204,7 +203,7 @@ object MusegsVpn {
             name = "VPNGate (MUSEGS)",
             host = host,
             port = port,
-            type = proto,
+            type = if (proto.startsWith("udp")) "udp-client" else "tcp-client",
             configuration = sanitizeConfig(rawConfig),
         )
         Log.i(TAG, "start host=$host port=$port proto=$proto configLen=${config.configuration?.length ?: 0}")
