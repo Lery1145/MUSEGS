@@ -1434,8 +1434,7 @@ let suppressNextGroupClickUntil = 0;
 
 
 // Pencarian judul lagu: gabungan sumber FULL gratis legal + pratinjau.
-// - Audius API publik: lagu penuh dari katalog gratis Audius, stream
-//   penuh /v1/tracks/{id}/stream, ditandai "Full" dan diutamakan.
+// - YouTube: lagu penuh lewat embed resmi, ditandai "Full · YouTube".
 // - iTunes Search API resmi Apple: katalog komersial universal, hanya
 //   previewUrl resmi 30 detik, ditandai "Pratinjau 30 detik".
 // Tidak ada sumber bajakan dan tidak ada klaim katalog Spotify lengkap.
@@ -1554,36 +1553,6 @@ async function searchYouTubeFull(q: string): Promise<WebMusicResult[]> {
   throw new Error(`YouTube: ${errors.join("; ")}`);
 }
 
-async function searchAudiusFull(q: string): Promise<WebMusicResult[]> {
-  const params = new URLSearchParams({ query: q, app_name: "MUSEGS" });
-  const res = await fetch(`https://api.audius.co/v1/tracks/search?${params.toString()}`);
-  if (!res.ok) throw new Error(`Audius HTTP ${res.status}`);
-  const data = (await res.json()) as { data?: Array<Record<string, unknown>> };
-  const rows = Array.isArray(data.data) ? data.data : [];
-  return rows
-    .filter((d) => {
-      const dur = typeof d.duration === "number" ? d.duration : 0;
-      return typeof d.id === "string" && d.id && dur >= 60 && d.is_streamable !== false;
-    })
-    .slice(0, 20)
-    .map((d) => {
-      const user = (d.user ?? {}) as Record<string, unknown>;
-      const artwork = (d.artwork ?? {}) as Record<string, unknown>;
-      const art =
-        (typeof artwork["150x150"] === "string" && artwork["150x150"]) ||
-        (typeof artwork["480x480"] === "string" && artwork["480x480"]) ||
-        "";
-      return {
-        title: typeof d.title === "string" && d.title.trim() ? d.title.trim() : "Lagu",
-        creator: typeof user.name === "string" ? user.name.trim() : "",
-        album: "Audius",
-        artwork: art,
-        url: `https://api.audius.co/v1/tracks/${encodeURIComponent(String(d.id))}/stream?app_name=MUSEGS`,
-        kind: "full" as const,
-        durationSec: typeof d.duration === "number" ? d.duration : 0,
-      };
-    });
-}
 
 async function searchItunesPreview(q: string): Promise<WebMusicResult[]> {
   const params = new URLSearchParams({
@@ -1617,18 +1586,16 @@ async function searchWebMusic(): Promise<void> {
   webMusicResults = [];
   rerenderPreservingScroll();
   try {
-    const [youtube, full, preview] = await Promise.allSettled([
+    const [youtube, preview] = await Promise.allSettled([
       searchYouTubeFull(q),
-      searchAudiusFull(q),
       searchItunesPreview(q),
     ]);
     const youtubeRows = youtube.status === "fulfilled" ? youtube.value : [];
-    const fullRows = full.status === "fulfilled" ? full.value : [];
     const previewRows = preview.status === "fulfilled" ? preview.value : [];
-    // YouTube full utama, lalu Audius full, baru pratinjau iTunes.
-    webMusicResults = [...youtubeRows, ...fullRows, ...previewRows];
+    // YouTube full sumber lagu penuh utama, baru pratinjau iTunes.
+    webMusicResults = [...youtubeRows, ...previewRows];
     if (!webMusicResults.length) {
-      const errs = [youtube, full, preview]
+      const errs = [youtube, preview]
         .filter((r): r is PromiseRejectedResult => r.status === "rejected")
         .map((r) => (r.reason instanceof Error ? r.reason.message : String(r.reason)))
         .join("; ");
@@ -1674,26 +1641,6 @@ async function playWebMusicResult(result: WebMusicResult): Promise<void> {
       name: result.creator ? `${result.title} — ${result.creator}` : result.title,
       url: result.url,
     });
-  }
-  // Stream Audius dialihkan ke creatornode dan di sebagian WebView macet di
-  // "Memuat" tanpa error. Unduh dulu sebagai blob lalu putar dari blob;
-  // kalau unduhan gagal, kembali ke stream langsung.
-  if (result.url.includes("api.audius.co") && !musicTracks[idx].url.startsWith("blob:")) {
-    musicIndex = idx;
-    musicLoading = true;
-    musicWantPlay = true;
-    rerenderPreservingScroll();
-    scrollMusicPlayerIntoView();
-    try {
-      const res = await fetch(result.url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (!blob.size) throw new Error("file kosong");
-      musicTracks[idx].url = URL.createObjectURL(blob);
-    } catch {
-      // tetap coba stream langsung di bawah
-    }
-    if (musicIndex !== idx || !musicWantPlay) return;
   }
   playMusicTrack(idx);
   rerenderPreservingScroll();
@@ -8049,7 +7996,7 @@ function renderGramophonePlayer(extraClass = ""): string {
         }
         <div class="gramophone-web">
           <div class="gramophone-web-title">Cari judul lagu</div>
-          <div class="gramophone-note">Cari judul lagu: yang berlabel Full diputar penuh lewat YouTube atau katalog gratis Audius. Diputar lewat YouTube mungkin ada iklan. Lagu komersial tertentu mungkin hanya ada Pratinjau 30 detik dari iTunes.</div>
+          <div class="gramophone-note">Cari judul lagu: yang berlabel Full diputar penuh lewat YouTube. Diputar lewat YouTube mungkin ada iklan. Lagu komersial tertentu mungkin hanya ada Pratinjau 30 detik dari iTunes.</div>
           <div class="gramophone-web-row">
             <input id="music-web-query" class="gramophone-web-input" type="search" placeholder="Cari judul lagu, mis. Perfect / Hati-Hati di Jalan…" aria-label="Cari judul lagu" value="${escapeHtml(webMusicQuery)}" autocomplete="off" ${webMusicBusy ? "disabled" : ""} />
             <button id="music-web-search-btn" class="btn primary" type="button" ${webMusicBusy ? "disabled" : ""}>${webMusicBusy ? "Mencari…" : "Cari"}</button>
@@ -8064,7 +8011,7 @@ function renderGramophonePlayer(extraClass = ""): string {
                       ${r.artwork ? `<img class="gramophone-song-art" src="${escapeHtml(r.artwork)}" alt="" loading="lazy" />` : ""}
                       <span class="gramophone-song-text">
                         <span class="gramophone-track-name">${escapeHtml(r.creator ? `${r.title} — ${r.creator}` : r.title)}</span>
-                        <span class="gramophone-song-album">${r.kind === "youtube" ? `Full · YouTube${r.durationSec ? ` · ${formatMusicTime(r.durationSec)}` : ""}` : r.kind === "full" ? `Full · Audius · ${formatMusicTime(r.durationSec)}` : `${r.album ? `${escapeHtml(r.album)} · ` : ""}Pratinjau 30 detik`}</span>
+                        <span class="gramophone-song-album">${r.kind === "youtube" ? `Full · YouTube${r.durationSec ? ` · ${formatMusicTime(r.durationSec)}` : ""}` : r.kind === "full" ? `Full · ${formatMusicTime(r.durationSec)}` : `${r.album ? `${escapeHtml(r.album)} · ` : ""}Pratinjau 30 detik`}</span>
                       </span>
                       <span class="gramophone-track-state">▶</span>
                     </button>`

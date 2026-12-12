@@ -3,7 +3,7 @@
 # Menguji sebanyak mungkin tanpa akun Gmail: Akun, Broadcast+template,
 # Tambah Akun, Pengaturan (Pintasan Prompt, Pengaturan aplikasi, tema),
 # Muse Talk (Channel, Tools, Polling buat+voting, Skill tambah+salin),
-# Musik (picker batal, cari judul lagu YouTube Full embed + Audius Full + pratinjau iTunes, latar
+# Musik (picker batal, cari judul lagu YouTube Full embed + pratinjau iTunes, latar
 # animasi sakura), Monitor (ringkasan,
 # grafik 7 hari, Auto Approve toggle tersimpan, Sesi & Memori, Token,
 # Respon), VPN (Cek IP nyata, Proxy Manual, tanpa klaim tunnel).
@@ -448,8 +448,7 @@ if tap_text "Pilih lagu dari HP"; then
 else
   bad "tombol Pilih lagu dari HP tidak bisa diketuk"
 fi
-# cari judul lagu terkenal: YouTube Full utama (embed resmi), lalu
-# Audius Full dari hasil yang sama (durasi pemutar > 1 menit + Jeda)
+# cari judul lagu terkenal: YouTube Full sumber lagu penuh utama (embed resmi)
 if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
   if tap_scroll exact "Cari"; then
     sleep 22; dump_texts lagu-hasil
@@ -471,44 +470,8 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
       note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
       tap_scroll exact "Tutup pemutar YouTube" || true
       sleep 2
-      if tap_safe_contains "Full · Audius"; then
-        sleep 3
-        DUR_OK=0; JEDA_OK=0
-        for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-          sleep 5; dump_texts lagu-putar
-          if python3 - "$OUT/ui-lagu-putar-texts.txt" <<'PYEOF'
-import re, sys
-txt = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
-times = [(int(m), int(sec)) for m, sec in re.findall(r"\b(\d+):([0-5]\d)\b", txt)]
-sys.exit(0 if any(m * 60 + sec > 60 for m, sec in times) else 1)
-PYEOF
-          then DUR_OK=1; fi
-          if grep -q "Sedang diputar" "$OUT/ui-lagu-putar-texts.txt"; then JEDA_OK=1; fi
-          if [ "$JEDA_OK" != 1 ] && grep -q "Berhenti" "$OUT/ui-lagu-putar-texts.txt"; then
-            echo "Audius berhenti, coba ketuk Putar lagi"
-            tap_mode desc "Putar" || true
-            sleep 3
-          fi
-          if [ "$DUR_OK" = 1 ] && [ "$JEDA_OK" = 1 ]; then break; fi
-          sleep 2
-        done
-        if [ "$DUR_OK" = 1 ]; then ok "lagu Full Audius diputar, durasi total > 1 menit"; else bad "durasi lagu Full Audius > 1 menit tidak tampil"; fi
-        # tombol Jeda bisa di luar viewport / dump sempat gagal: cari sambil scroll
-        if tap_mode desc "Jeda" || tap_scroll desc "Jeda"; then
-          sleep 2; ok "lagu Full Audius diputar lalu dijeda"
-        elif [ "$JEDA_OK" = 1 ]; then
-          ok "tombol Jeda terbaca saat lagu Full Audius bermain"
-        else
-          swipe_down; swipe_down; swipe_down; sleep 2; dump_texts lagu-jeda-akhir
-          if grep -q "Sedang diputar" "$OUT/ui-lagu-jeda-akhir-texts.txt"; then
-            ok "tombol Jeda terbaca saat lagu Full Audius bermain (cek akhir)"
-          else
-            bad "tombol Jeda tidak terbaca (Audius): $(grep -iE 'Tidak bisa memutar|Berhenti|Sedang diputar|Memuat lagu' "$OUT/ui-lagu-jeda-akhir-texts.txt" | head -2 | tr '\n' ' ')"
-          fi
-        fi
-      else
-        bad "hasil Full Audius tidak tampil di hasil yang sama"
-      fi
+      dump_texts lagu-hasil-akhir
+      check_absent lagu-hasil-akhir "Audius"
     else
       bad "hasil YouTube Full tidak tampil: $(head -20 "$OUT/ui-lagu-hasil-texts.txt" | tr '\n' ' ')"
     fi
