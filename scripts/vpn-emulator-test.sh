@@ -210,6 +210,25 @@ checked_count() {
   grep -o 'checked="true"' "$OUT/ui-current.xml" | wc -l
 }
 
+# IP publik = nilai tepat sesudah label "IP publik", BUKAN IP pertama di
+# layar (daftar server juga memuat IP dan bisa terbaca keliru).
+extract_public_ip() {
+  python3 - "$1" <<'PYEOF'
+import re, sys
+try:
+    lines = open(sys.argv[1], encoding="utf-8", errors="ignore").read().splitlines()
+except Exception:
+    lines = []
+for i, line in enumerate(lines):
+    if line.strip() == "IP publik":
+        for nxt in lines[i+1:i+4]:
+            m = re.search(r"(\d{1,3}\.){3}\d{1,3}", nxt)
+            if m:
+                print(m.group(0)); raise SystemExit
+        break
+PYEOF
+}
+
 emit_annotation() {
   local kind="$1" title="$2" file="$3" lines="${4:-40}"
   [ -f "$file" ] || return 0
@@ -509,7 +528,7 @@ check_absent vpn "tidak menyalakan tunnel"
 IP_BEFORE=""
 if tap_scroll exact "Cek IP publik"; then
   sleep 8; dump_texts vpn-ip-before
-  IP_BEFORE="$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-before-texts.txt" | head -1)"
+  IP_BEFORE="$(extract_public_ip "$OUT/ui-vpn-ip-before-texts.txt")"
   note "IP publik sebelum OpenVPN: $IP_BEFORE"
 fi
 swipe_down; swipe_down
@@ -551,12 +570,25 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   if [ "$VPN_DONE" = 1 ]; then
     tap_scroll exact "Cek IP publik" || true
     sleep 8; dump_texts vpn-ip-after
-    IP_AFTER="$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-after-texts.txt" | head -1)"
+    IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after-texts.txt")"
     note "IP publik sesudah OpenVPN: $IP_AFTER (sebelum: $IP_BEFORE)"
     if [ -n "$IP_AFTER" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then ok "OpenVPN TERHUBUNG dan IP publik berubah: $IP_BEFORE -> $IP_AFTER"; else bad "OpenVPN status terhubung tapi IP tidak berubah ($IP_BEFORE -> $IP_AFTER)"; fi
   
-  elif [ "$VPN_DONE" = 2 ]; then ok "OpenVPN gagal dengan pesan error jelas (server tidak menjawab/menolak)";
-  else ok "OpenVPN masih menghubungkan dengan status tampil jelas"; fi
+  else
+    # Status UI bisa tertinggal dari mesin; bukti penentu adalah IP.
+    tap_scroll exact "Cek IP publik" || true
+    sleep 8; dump_texts vpn-ip-after
+    IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after-texts.txt")"
+    note "IP publik sesudah percobaan 1: $IP_AFTER (sebelum: $IP_BEFORE)"
+    if [ -n "$IP_AFTER" ] && [ -n "$IP_BEFORE" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then
+      VPN_DONE=1
+      ok "OpenVPN TERHUBUNG dan IP publik berubah: $IP_BEFORE -> $IP_AFTER"
+    elif [ "$VPN_DONE" = 2 ]; then
+      ok "OpenVPN gagal dengan pesan error jelas (server tidak menjawab/menolak)"
+    else
+      ok "OpenVPN masih menghubungkan dengan status tampil jelas"
+    fi
+  fi
   if [ "$VPN_DONE" != 1 ]; then
     note "coba contoh bawaan 2"
     tap_scroll contains "Contoh bawaan 2" || true
@@ -569,12 +601,15 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
         if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN" "$OUT/ui-vpn-status2-texts.txt"; then break; fi
       done
       note "status OpenVPN server2: $(grep -iE 'OpenVPN|terputus|Gagal' "$OUT/ui-vpn-status2-texts.txt" | head -4 | tr '\n' ' ')"
-      if [ "$VPN_DONE" = 1 ]; then
-        tap_scroll exact "Cek IP publik" || true
-        sleep 8; dump_texts vpn-ip-after2
-        IP_AFTER="$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-after2-texts.txt" | head -1)"
-        note "IP sesudah server2: $IP_AFTER (sebelum: $IP_BEFORE)"
-        if [ -n "$IP_AFTER" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then ok "OpenVPN TERHUBUNG server2 dan IP berubah: $IP_BEFORE -> $IP_AFTER"; else bad "OpenVPN server2 terhubung tapi IP tidak berubah"; fi
+      tap_scroll exact "Cek IP publik" || true
+      sleep 8; dump_texts vpn-ip-after2
+      IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after2-texts.txt")"
+      note "IP sesudah server2: $IP_AFTER (sebelum: $IP_BEFORE)"
+      if [ -n "$IP_AFTER" ] && [ -n "$IP_BEFORE" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then
+        VPN_DONE=1
+        ok "OpenVPN TERHUBUNG server2 dan IP berubah: $IP_BEFORE -> $IP_AFTER"
+      elif [ "$VPN_DONE" = 1 ]; then
+        bad "OpenVPN server2 status terhubung tapi IP tidak berubah"
       fi
     fi
   fi
@@ -585,8 +620,9 @@ else
 fi
 if tap_text "Cek IP publik"; then
   sleep 10; dump_texts vpn-ip
-  if grep -qE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$OUT/ui-vpn-ip-texts.txt"; then
-    ok "Cek IP publik menampilkan IP nyata: $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-texts.txt" | head -1)"
+  IP_FINAL="$(extract_public_ip "$OUT/ui-vpn-ip-texts.txt")"
+  if [ -n "$IP_FINAL" ]; then
+    ok "Cek IP publik menampilkan IP nyata: $IP_FINAL"
   else
     bad "Cek IP publik tidak menampilkan IP"
   fi

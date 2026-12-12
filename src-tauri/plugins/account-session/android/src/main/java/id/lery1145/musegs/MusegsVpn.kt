@@ -58,11 +58,23 @@ object MusegsVpn {
     @Volatile
     private var userStopped = false
 
+    @Volatile
+    private var sawDisconnect = false
+
     private val stateListener = object : IConnectionStateListener.Stub() {
         override fun stateChanged(newState: ConnectionState?) {
             if (newState != null) {
                 Log.i(TAG, "stateChanged -> $newState")
                 val wasConnecting = state == ConnectionState.CONNECTING
+                if (newState == ConnectionState.DISCONNECTED ||
+                    newState == ConnectionState.IDLE
+                ) {
+                    if (wasConnecting || state == ConnectionState.CONNECTED) {
+                        sawDisconnect = true
+                    }
+                } else {
+                    sawDisconnect = false
+                }
                 state = newState
                 if (newState == ConnectionState.CONNECTED) {
                     lastError = null
@@ -97,7 +109,16 @@ object MusegsVpn {
                 val svc = IVPNService.Stub.asInterface(service)
                 boundService = svc
                 svc?.registerCallback(stateListener)
-                svc?.state?.let { state = it }
+                // Service yang baru ter-bind bisa melaporkan IDLE awal dan
+                // menimpa status CONNECTING/CONNECTED yang sebenarnya.
+                // Jangan turunkan status tanpa event putus dari listener.
+                svc?.state?.let { svcState ->
+                    val staleIdle = (svcState == ConnectionState.IDLE ||
+                        svcState == ConnectionState.DISCONNECTED) &&
+                        (state == ConnectionState.CONNECTING ||
+                            state == ConnectionState.CONNECTED) && !sawDisconnect
+                    if (!staleIdle) state = svcState
+                }
             } catch (t: Throwable) {
                 lastError = describe(t)
             }
@@ -181,6 +202,7 @@ object MusegsVpn {
     fun start(context: Context, rawConfig: String) {
         lastError = null
         userStopped = false
+        sawDisconnect = false
         state = ConnectionState.CONNECTING
         // Host/port/proto dibaca dari config itu sendiri, bukan hardcode,
         // supaya ganti server di UI benar-benar mengganti tujuan tunnel.
@@ -231,7 +253,13 @@ object MusegsVpn {
     fun refreshState(context: Context): ConnectionState {
         bindForState(context.applicationContext)
         try {
-            boundService?.state?.let { state = it }
+            boundService?.state?.let { svcState ->
+                val staleIdle = (svcState == ConnectionState.IDLE ||
+                    svcState == ConnectionState.DISCONNECTED) &&
+                    (state == ConnectionState.CONNECTING ||
+                        state == ConnectionState.CONNECTED) && !sawDisconnect
+                if (!staleIdle) state = svcState
+            }
         } catch (_: Throwable) {
         }
         return state
