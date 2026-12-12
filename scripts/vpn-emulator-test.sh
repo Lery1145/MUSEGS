@@ -428,7 +428,9 @@ tap_text "Musik" || bad "tab Musik tidak bisa diketuk"
 sleep 4; dump_texts musik
 check_marker musik "Musik"
 check_marker musik "Pilih lagu dari HP"
-check_marker musik "Cari judul lagu"
+check_marker musik "Berkas lagu dari HP"
+check_absent musik "Cari judul lagu"
+check_absent musik "YouTube"
 check_absent musik "Radio web gratis"
 check_absent musik "Radio Browser"
 # latar animasi sakura: screenshot Musik harus berwarna kaya (malam+pink), bukan polos
@@ -448,68 +450,8 @@ if tap_text "Pilih lagu dari HP"; then
 else
   bad "tombol Pilih lagu dari HP tidak bisa diketuk"
 fi
-# cari judul lagu terkenal: YouTube Full sumber lagu penuh utama (embed resmi)
-if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
-  if tap_scroll exact "Cari"; then
-    sleep 16; dump_texts lagu-hasil
-    check_absent lagu-hasil "Radio Browser"
-    check_marker lagu-hasil "Full"
-    if grep -qiE "Gagal mencari|tidak ketemu" "$OUT/ui-lagu-hasil-texts.txt"; then
-      bad "pencarian judul lagu gagal: $(grep -iE 'Gagal mencari|tidak ketemu' "$OUT/ui-lagu-hasil-texts.txt" | head -1)"
-    elif tap_safe_contains "Full · YouTube"; then
-      # pemutar ada di atas daftar hasil; cari marker sambil scroll ke atas
-      YT_OK=0
-      for i in 1 2 3 4 5 6; do
-        sleep 4; dump_texts youtube-putar
-        if grep -qiF "Memutar lewat YouTube" "$OUT/ui-youtube-putar-texts.txt"; then YT_OK=1; break; fi
-        swipe_down; sleep 2
-      done
-      if [ "$YT_OK" = 1 ]; then ok "layar youtube-putar memuat 'Memutar lewat YouTube'"; else bad "layar youtube-putar tidak memuat 'Memutar lewat YouTube'"; fi
-      ok "hasil YouTube Full diketuk, embed resmi terpasang"
-      sleep 6; dump_texts youtube-main
-      note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
-      # Pemutar terpadu: status dari IFrame API + tombol Jeda/Putar sendiri
-      YT_PLAY=0
-      for i in 1 2 3 4; do
-        dump_texts youtube-status
-        if grep -qiF "Sedang diputar" "$OUT/ui-youtube-status-texts.txt"; then YT_PLAY=1; break; fi
-        sleep 3
-      done
-      if [ "$YT_PLAY" = 1 ]; then ok "pemutar terpadu: status Sedang diputar dari YouTube"; else bad "status Sedang diputar tidak tampil: $(head -20 "$OUT/ui-youtube-status-texts.txt" | tr '\n' ' ')"; fi
-      note "waktu pemutar terpadu: $(grep -oE '[0-9]+:[0-9]{2}' "$OUT/ui-youtube-status-texts.txt" | head -4 | tr '\n' ' ')"
-      if tap_mode desc "Jeda"; then
-        YT_PAUSE=0
-        for i in 1 2 3 4; do
-          sleep 2; dump_texts youtube-jeda
-          if grep -qiF "Dijeda" "$OUT/ui-youtube-jeda-texts.txt"; then YT_PAUSE=1; break; fi
-        done
-        if [ "$YT_PAUSE" = 1 ]; then ok "tombol Jeda pemutar sendiri menjeda YouTube (status Dijeda)"; else bad "tombol Jeda tidak mengubah status YouTube"; fi
-        if tap_mode desc "Putar"; then
-          YT_RESUME=0
-          for i in 1 2 3 4; do
-            sleep 2; dump_texts youtube-lanjut
-            if grep -qiF "Sedang diputar" "$OUT/ui-youtube-lanjut-texts.txt"; then YT_RESUME=1; break; fi
-          done
-          if [ "$YT_RESUME" = 1 ]; then ok "tombol Putar pemutar sendiri melanjutkan YouTube"; else bad "tombol Putar tidak melanjutkan YouTube"; fi
-        else
-          bad "tombol Putar pemutar sendiri tidak ditemukan"
-        fi
-      else
-        bad "tombol Jeda pemutar sendiri tidak ditemukan"
-      fi
-      tap_scroll exact "Tutup pemutar YouTube" || true
-      sleep 2
-      dump_texts lagu-hasil-akhir
-      check_absent lagu-hasil-akhir "Audius"
-    else
-      bad "hasil YouTube Full tidak tampil: $(head -20 "$OUT/ui-lagu-hasil-texts.txt" | tr '\n' ' ')"
-    fi
-  else
-    bad "tombol Cari judul lagu tidak ditemukan"
-  fi
-else
-  bad "input cari judul lagu tidak bisa diisi"
-fi
+# Musik lokal saja: tanpa pencarian/YouTube/Audius/iTunes
+check_absent musik-batal "Audius"
 
 ensure_alive
 note "=== MONITOR ==="
@@ -561,6 +503,14 @@ check_marker vpn "Impor file .ovpn"
 check_marker vpn "Proxy Manual"
 check_marker vpn "Cek IP publik"
 check_absent vpn "tidak menyalakan tunnel"
+# IP publik SEBELUM OpenVPN
+IP_BEFORE=""
+if tap_scroll exact "Cek IP publik"; then
+  sleep 8; dump_texts vpn-ip-before
+  IP_BEFORE="$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-before-texts.txt" | head -1)"
+  note "IP publik sebelum OpenVPN: $IP_BEFORE"
+fi
+swipe_down; swipe_down
 # impor .ovpn contoh dari Download
 printf 'client\ndev tun\nproto tcp\nremote 219.100.37.195 443\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
 adb push /tmp/musegs-uji.ovpn /sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
@@ -596,7 +546,13 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
     if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN|Izin VPN ditolak" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=2; break; fi
   done
   note "status OpenVPN akhir: $(grep -iE 'OpenVPN|terputus|Gagal|Izin' "$OUT/ui-vpn-status-texts.txt" | head -4 | tr '\n' ' ')"
-  if [ "$VPN_DONE" = 1 ]; then ok "OpenVPN TERHUBUNG di emulator"; 
+  if [ "$VPN_DONE" = 1 ]; then
+    tap_scroll exact "Cek IP publik" || true
+    sleep 8; dump_texts vpn-ip-after
+    IP_AFTER="$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$OUT/ui-vpn-ip-after-texts.txt" | head -1)"
+    note "IP publik sesudah OpenVPN: $IP_AFTER (sebelum: $IP_BEFORE)"
+    if [ -n "$IP_AFTER" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then ok "OpenVPN TERHUBUNG dan IP publik berubah: $IP_BEFORE -> $IP_AFTER"; else bad "OpenVPN status terhubung tapi IP tidak berubah ($IP_BEFORE -> $IP_AFTER)"; fi
+  
   elif [ "$VPN_DONE" = 2 ]; then ok "OpenVPN gagal dengan pesan error jelas (server tidak menjawab/menolak)";
   else ok "OpenVPN masih menghubungkan dengan status tampil jelas"; fi
   tap_scroll exact "Putuskan OpenVPN" || true

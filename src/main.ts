@@ -1316,97 +1316,6 @@ let musicError = "";
 let musicLoading = false;
 let musicWantPlay = false;
 let musicResumeTries = 0;
-type WebMusicResult = { title: string; creator: string; album: string; artwork: string; url: string; kind: "youtube" | "full" | "preview"; durationSec: number; videoId?: string };
-let youtubeNow: { videoId: string; title: string; creator: string; queueIndex: number; durationSec: number } | null = null;
-// Status pemutar YouTube resmi (IFrame API) — satu-satunya sumber status
-// saat lagu YouTube diputar, agar kontrol gramafon mengontrol lagu itu.
-let ytPlaying = false;
-let ytCurrentTime = 0;
-let ytDuration = 0;
-let ytStatusText = "";
-function isMusicPlaying(): boolean { return youtubeNow ? ytPlaying : musicPlaying; }
-let ytPlayer: any = null;
-let ytApiLoading = false;
-function ensureYtPlayer(): void {
-  const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
-  if (!frame || !youtubeNow) return;
-  const YT = (window as any).YT;
-  if (YT?.Player) {
-    if (ytPlayer?.getIframe?.() === frame) return;
-    try {
-      ytPlayer = new YT.Player(frame, {
-        events: {
-          onReady: (e: any) => { try { e.target.playVideo(); } catch { /* autoplay embed */ } },
-          onStateChange: (e: any) => handleYtState(e.data),
-        },
-      });
-    } catch { /* fallback postMessage */ }
-    return;
-  }
-  if (!ytApiLoading) {
-    ytApiLoading = true;
-    const prev = (window as any).onYouTubeIframeAPIReady;
-    (window as any).onYouTubeIframeAPIReady = () => { prev?.(); ensureYtPlayer(); };
-    const tag = document.createElement("script");
-    tag.src = "https://www.youtube.com/iframe_api";
-    document.head.appendChild(tag);
-  }
-}
-function handleYtState(state: number): void {
-  if (!youtubeNow) return;
-  if (state === 1) { ytPlaying = true; ytStatusText = "Sedang diputar"; }
-  else if (state === 2) { ytPlaying = false; ytStatusText = "Dijeda"; }
-  else if (state === 3) { ytStatusText = "Memuat lagu…"; }
-  else if (state === 0) {
-    ytPlaying = false; ytStatusText = "Berhenti";
-    const nxt = youtubeNow.queueIndex + 1;
-    if (nxt < webMusicResults.length) { void playWebMusicResult(webMusicResults[nxt], nxt); return; }
-  }
-  syncMusicDom();
-}
-function ytCommand(func: string, args: unknown[] = []): void {
-  try {
-    if (ytPlayer && typeof ytPlayer[func] === "function") { ytPlayer[func](...args); return; }
-  } catch { /* fallback di bawah */ }
-  const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
-  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube-nocookie.com");
-}
-function ytListen(): void {
-  const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
-  frame?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: "musegs-yt" }), "https://www.youtube-nocookie.com");
-}
-window.addEventListener("message", (ev) => {
-  if (!youtubeNow) return;
-  if (ev.origin !== "https://www.youtube-nocookie.com" && ev.origin !== "https://www.youtube.com") return;
-  let data: any = ev.data;
-  if (typeof data === "string") { try { data = JSON.parse(data); } catch { return; } }
-  if (!data || typeof data !== "object") return;
-  const info = data.info ?? {};
-  if (typeof info.currentTime === "number") ytCurrentTime = info.currentTime;
-  if (typeof info.duration === "number" && info.duration > 0) ytDuration = info.duration;
-  const state = data.event === "onStateChange" ? data.info : info.playerState;
-  if (typeof state === "number") { handleYtState(state); return; }
-  syncMusicDom();
-});
-window.setInterval(() => {
-  if (!youtubeNow) return;
-  ytListen();
-  try {
-    if (ytPlayer?.getCurrentTime) {
-      const ct = ytPlayer.getCurrentTime();
-      if (typeof ct === "number" && ct > 0) ytCurrentTime = ct;
-      const d = ytPlayer.getDuration?.();
-      if (typeof d === "number" && d > 0) ytDuration = d;
-      const st = ytPlayer.getPlayerState?.();
-      if (typeof st === "number" && (st === 1 || st === 2)) handleYtState(st);
-      else syncMusicDom();
-    }
-  } catch { /* pemutar belum siap */ }
-}, 700);
-let webMusicQuery = "";
-let webMusicResults: WebMusicResult[] = [];
-let webMusicBusy = false;
-let webMusicMessage = "";
 const musicAudio = new Audio();
 musicAudio.preload = "metadata";
 
@@ -1418,7 +1327,7 @@ function formatMusicTime(sec: number): string {
 }
 
 function syncMusicDom(): void {
-  const playing = isMusicPlaying();
+  const playing = musicPlaying;
   const vinyl = document.querySelector<HTMLElement>(".gramophone-vinyl");
   vinyl?.classList.toggle("spinning", playing);
   const navDisc = document.querySelector<HTMLElement>(".mobile-nav-music-disc");
@@ -1432,8 +1341,8 @@ function syncMusicDom(): void {
       : '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
     toggle.setAttribute("aria-label", playing ? "Jeda" : "Putar");
   }
-  const curSec = youtubeNow ? ytCurrentTime : musicAudio.currentTime;
-  const dur = youtubeNow ? (ytDuration || youtubeNow.durationSec) : musicAudio.duration;
+  const curSec = musicAudio.currentTime;
+  const dur = musicAudio.duration;
   const seek = document.querySelector<HTMLInputElement>("#music-seek");
   if (seek && Number.isFinite(dur) && dur > 0 && document.activeElement !== seek) {
     seek.value = String(Math.round((curSec / dur) * 1000));
@@ -1444,9 +1353,7 @@ function syncMusicDom(): void {
   if (total) total.textContent = formatMusicTime(dur);
   const playState = document.querySelector<HTMLElement>("#music-playing-state");
   if (playState) {
-    playState.textContent = youtubeNow
-      ? (ytStatusText || "Memuat lagu…")
-      : musicPlaying ? "Sedang diputar" : musicLoading || musicWantPlay ? "Memuat lagu…" : musicIndex >= 0 ? "Berhenti" : "";
+    playState.textContent = musicPlaying ? "Sedang diputar" : musicLoading || musicWantPlay ? "Memuat lagu…" : musicIndex >= 0 ? "Dijeda" : "";
   }
   const err = document.querySelector<HTMLElement>("#music-error");
   if (err) {
@@ -1466,7 +1373,6 @@ function reportMusicPlayError(err: unknown): void {
 
 function playMusicTrack(index: number): void {
   if (index < 0 || index >= musicTracks.length) return;
-  youtubeNow = null; ytPlaying = false; ytStatusText = "";
   musicIndex = index;
   const track = musicTracks[index];
   if (musicAudio.src !== track.url) {
@@ -1544,221 +1450,6 @@ let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
 let suppressNextGroupClickUntil = 0;
 
-
-// Pencarian judul lagu: gabungan sumber FULL gratis legal + pratinjau.
-// - YouTube: lagu penuh lewat embed resmi, ditandai "Full · YouTube".
-// - iTunes Search API resmi Apple: katalog komersial universal, hanya
-//   previewUrl resmi 30 detik, ditandai "Pratinjau 30 detik".
-// Tidak ada sumber bajakan dan tidak ada klaim katalog Spotify lengkap.
-// Pencarian YouTube tanpa API key lewat instance publik Piped/Invidious
-// (beberapa instance dicoba bergantian). Pemutaran TIDAK mengekstrak
-// stream: lagu full diputar lewat embed resmi youtube-nocookie.
-const PIPED_INSTANCES = [
-  "https://pipedapi.kavin.rocks",
-  "https://pipedapi.adminforge.de",
-  "https://api.piped.yt",
-  "https://pipedapi-libre.kavin.rocks",
-];
-const INVIDIOUS_INSTANCES = [
-  "https://inv.nadeko.net",
-  "https://invidious.nerdvpn.de",
-  "https://yt.artemislena.eu",
-  "https://invidious.jing.rocks",
-];
-
-async function fetchJsonTimeout(url: string, ms = 9000): Promise<unknown> {
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), ms);
-  try {
-    const res = await fetch(url, { signal: ctrl.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-async function searchYouTubeFull(q: string): Promise<WebMusicResult[]> {
-  // Utama: backend aplikasi mengambil halaman hasil YouTube dan
-  // mem-parsing ytInitialData (tanpa API key, tanpa ekstraksi stream).
-  try {
-    const rows = await invoke<Array<Record<string, unknown>>>("youtube_search", { query: q });
-    const mapped = (Array.isArray(rows) ? rows : [])
-      .filter((d) => typeof d.videoId === "string" && typeof d.title === "string")
-      .map((d) => {
-        const videoId = String(d.videoId);
-        return {
-          title: String(d.title).trim(),
-          creator: typeof d.creator === "string" ? d.creator.trim() : "",
-          album: "YouTube",
-          artwork: typeof d.artwork === "string" && d.artwork ? d.artwork : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          url: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`,
-          kind: "youtube" as const,
-          durationSec: typeof d.durationSec === "number" ? d.durationSec : 0,
-          videoId,
-        };
-      });
-    if (mapped.length) return mapped;
-    throw new Error("backend hasil kosong");
-  } catch (err) {
-    // lanjut ke instance publik sebagai cadangan, error backend dicatat
-    var backendError = err instanceof Error ? err.message : String(err);
-  }
-  const errors: string[] = [`backend: ${backendError}`];
-  for (const base of PIPED_INSTANCES) {
-    try {
-      const params = new URLSearchParams({ q, filter: "music_songs" });
-      const data = (await fetchJsonTimeout(`${base}/search?${params.toString()}`)) as {
-        items?: Array<Record<string, unknown>>;
-      };
-      const rows = (Array.isArray(data.items) ? data.items : [])
-        .map((d) => {
-          const m = typeof d.url === "string" ? d.url.match(/[?&]v=([\w-]{6,})/) : null;
-          return { d, videoId: m ? m[1] : "" };
-        })
-        .filter((r) => r.videoId && typeof r.d.title === "string")
-        .slice(0, 15)
-        .map(({ d, videoId }) => ({
-          title: String(d.title).trim(),
-          creator: typeof d.uploaderName === "string" ? d.uploaderName.trim() : "",
-          album: "YouTube",
-          artwork: typeof d.thumbnail === "string" ? d.thumbnail : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          url: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`,
-          kind: "youtube" as const,
-          durationSec: typeof d.duration === "number" ? d.duration : 0,
-          videoId,
-        }));
-      if (rows.length) return rows;
-      errors.push(`${base}: kosong`);
-    } catch (err) {
-      errors.push(`${base}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  for (const base of INVIDIOUS_INSTANCES) {
-    try {
-      const params = new URLSearchParams({ q, type: "video" });
-      const data = (await fetchJsonTimeout(`${base}/api/v1/search?${params.toString()}`)) as Array<Record<string, unknown>>;
-      const rows = (Array.isArray(data) ? data : [])
-        .filter((d) => d.type === "video" && typeof d.videoId === "string" && typeof d.title === "string")
-        .slice(0, 15)
-        .map((d) => {
-          const videoId = String(d.videoId);
-          const thumbs = Array.isArray(d.videoThumbnails) ? (d.videoThumbnails as Array<Record<string, unknown>>) : [];
-          const thumb = thumbs.find((t) => typeof t.url === "string");
-          return {
-            title: String(d.title).trim(),
-            creator: typeof d.author === "string" ? d.author.trim() : "",
-            album: "YouTube",
-            artwork: thumb ? String(thumb.url) : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-            url: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`,
-            kind: "youtube" as const,
-            durationSec: typeof d.lengthSeconds === "number" ? d.lengthSeconds : 0,
-            videoId,
-          };
-        });
-      if (rows.length) return rows;
-      errors.push(`${base}: kosong`);
-    } catch (err) {
-      errors.push(`${base}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  throw new Error(`YouTube: ${errors.join("; ")}`);
-}
-
-
-async function searchItunesPreview(q: string): Promise<WebMusicResult[]> {
-  const params = new URLSearchParams({
-    term: q,
-    media: "music",
-    entity: "song",
-    limit: "15",
-  });
-  const res = await fetch(`https://itunes.apple.com/search?${params.toString()}`);
-  if (!res.ok) throw new Error(`iTunes HTTP ${res.status}`);
-  const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
-  const rows = Array.isArray(data.results) ? data.results : [];
-  return rows
-    .filter((d) => typeof d.previewUrl === "string" && d.previewUrl.startsWith("https://"))
-    .map((d) => ({
-      title: typeof d.trackName === "string" && d.trackName.trim() ? d.trackName.trim() : "Lagu",
-      creator: typeof d.artistName === "string" ? d.artistName.trim() : "",
-      album: typeof d.collectionName === "string" ? d.collectionName.trim() : "",
-      artwork: typeof d.artworkUrl100 === "string" ? d.artworkUrl100 : "",
-      url: String(d.previewUrl),
-      kind: "preview" as const,
-      durationSec: 30,
-    }));
-}
-
-async function searchWebMusic(): Promise<void> {
-  const q = webMusicQuery.trim();
-  if (!q || webMusicBusy) return;
-  webMusicBusy = true;
-  webMusicMessage = "Mencari judul lagu\u2026";
-  webMusicResults = [];
-  rerenderPreservingScroll();
-  try {
-    const [youtube, preview] = await Promise.allSettled([
-      searchYouTubeFull(q),
-      searchItunesPreview(q),
-    ]);
-    const youtubeRows = youtube.status === "fulfilled" ? youtube.value : [];
-    const previewRows = preview.status === "fulfilled" ? preview.value : [];
-    // YouTube full sumber lagu penuh utama, baru pratinjau iTunes.
-    webMusicResults = [...youtubeRows, ...previewRows];
-    if (!webMusicResults.length) {
-      const errs = [youtube, preview]
-        .filter((r): r is PromiseRejectedResult => r.status === "rejected")
-        .map((r) => (r.reason instanceof Error ? r.reason.message : String(r.reason)))
-        .join("; ");
-      webMusicMessage = errs
-        ? `Gagal mencari judul lagu. Periksa jaringan lalu coba lagi. (${errs})`
-        : "Judul lagu tidak ketemu. Coba judul atau nama artis lain.";
-    } else if (youtube.status === "rejected") {
-      const reason = youtube.reason instanceof Error ? youtube.reason.message : String(youtube.reason);
-      webMusicMessage = `YouTube gagal: ${reason.slice(0, 400)}`;
-    } else {
-      webMusicMessage = "";
-    }
-  } finally {
-    webMusicBusy = false;
-    rerenderPreservingScroll();
-  }
-}
-
-function scrollMusicPlayerIntoView(): void {
-  window.setTimeout(() => {
-    document
-      .querySelector<HTMLElement>(".gramophone-wrap")
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, 80);
-}
-
-async function playWebMusicResult(result: WebMusicResult, queueIndex = -1): Promise<void> {
-  musicError = "";
-  webMusicMessage = "";
-  if (result.kind === "youtube" && result.videoId) {
-    musicWantPlay = false;
-    if (!musicAudio.paused) musicAudio.pause();
-    youtubeNow = { videoId: result.videoId, title: result.title, creator: result.creator, queueIndex, durationSec: result.durationSec };
-    ytPlaying = false; ytCurrentTime = 0; ytDuration = result.durationSec || 0; ytStatusText = "Memuat lagu…";
-    rerenderPreservingScroll();
-    scrollMusicPlayerIntoView();
-    return;
-  }
-  youtubeNow = null;
-  const existing = musicTracks.findIndex((t) => t.url === result.url);
-  const idx = existing >= 0 ? existing : musicTracks.length;
-  if (existing < 0) {
-    musicTracks.push({
-      name: result.creator ? `${result.title} — ${result.creator}` : result.title,
-      url: result.url,
-    });
-  }
-  playMusicTrack(idx);
-  rerenderPreservingScroll();
-  scrollMusicPlayerIntoView();
-}
 
 async function duplicateGroupChat(group: GroupChatRecord): Promise<void> {
   const dupName = `${group.name} (${t("副本")})`;
@@ -8059,28 +7750,14 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
 }
 function renderGramophonePlayer(extraClass = ""): string {
   const track = musicIndex >= 0 ? musicTracks[musicIndex] : undefined;
-  const playing = isMusicPlaying();
-  const hasSong = Boolean(youtubeNow || track);
-  const dur = youtubeNow ? (ytDuration || youtubeNow.durationSec) : musicAudio.duration;
-  const curSec = youtubeNow ? ytCurrentTime : musicAudio.currentTime;
-  const seekVal =
-    Number.isFinite(dur) && dur > 0
-      ? Math.round((curSec / dur) * 1000)
-      : 0;
-  const title = youtubeNow
-    ? (youtubeNow.creator ? `${youtubeNow.title} — ${youtubeNow.creator}` : youtubeNow.title)
-    : track ? track.name : "Pilih lagu dari HP atau cari judul lagu";
-  const sourceLabel = youtubeNow ? "Memutar lewat YouTube · Full" : track ? "Lagu dari HP / pratinjau" : "";
-  const playlist = musicTracks
-    .map(
-      (t, i) => `
-        <button class="gramophone-track ${!youtubeNow && i === musicIndex ? "active" : ""}" data-music-track="${i}" type="button">
+  const dur = musicAudio.duration;
+  const seekVal = Number.isFinite(dur) && dur > 0 ? Math.round((musicAudio.currentTime / dur) * 1000) : 0;
+  const playlist = musicTracks.map((t, i) => `
+        <button class="gramophone-track ${i === musicIndex ? "active" : ""}" data-music-track="${i}" type="button">
           <span class="gramophone-track-num">${i + 1}</span>
           <span class="gramophone-track-name">${escapeHtml(t.name)}</span>
-          ${!youtubeNow && i === musicIndex && musicPlaying ? '<span class="gramophone-track-state">▶</span>' : ""}
-        </button>`
-    )
-    .join("");
+          ${i === musicIndex && musicPlaying ? '<span class="gramophone-track-state">▶</span>' : ""}
+        </button>`).join("");
   return `
       <div class="gramophone-wrap ${extraClass}">
         <div class="gramophone" aria-label="Pemutar musik gramafon">
@@ -8093,76 +7770,42 @@ function renderGramophonePlayer(extraClass = ""): string {
             </svg>
           </div>
           <div class="gramophone-base">
-            <div class="gramophone-vinyl ${playing ? "spinning" : ""}">
+            <div class="gramophone-vinyl ${musicPlaying ? "spinning" : ""}">
               <div class="gramophone-label"><span>MUSEGS</span></div>
               <div class="gramophone-spindle"></div>
             </div>
-            <div class="gramophone-tonearm ${playing ? "on-record" : ""}" aria-hidden="true">
+            <div class="gramophone-tonearm ${musicPlaying ? "on-record" : ""}" aria-hidden="true">
               <span class="gramophone-tonearm-pivot"></span>
               <span class="gramophone-needle"></span>
             </div>
           </div>
         </div>
-        <div class="gramophone-title">${escapeHtml(title)}</div>
-        ${sourceLabel ? `<div class="gramophone-source">${sourceLabel}</div>` : ""}
-        ${
-          youtubeNow
-            ? `<iframe id="youtube-embed-frame" class="youtube-embed" title="Pemutar YouTube ${escapeHtml(youtubeNow.title)}" src="https://www.youtube-nocookie.com/embed/${escapeHtml(youtubeNow.videoId)}?autoplay=1&rel=0&playsinline=1&enablejsapi=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
-            : ""
-        }
+        <div class="gramophone-title">${track ? escapeHtml(track.name) : "Pilih lagu dari HP"}</div>
+        <div class="gramophone-source">Berkas lagu dari HP</div>
         <div class="gramophone-seek-row">
-          <span id="music-time-current">${formatMusicTime(curSec)}</span>
-          <input id="music-seek" type="range" min="0" max="1000" value="${seekVal}" ${hasSong ? "" : "disabled"} aria-label="Kemajuan lagu" />
+          <span id="music-time-current">${formatMusicTime(musicAudio.currentTime)}</span>
+          <input id="music-seek" type="range" min="0" max="1000" value="${seekVal}" ${track ? "" : "disabled"} aria-label="Kemajuan lagu" />
           <span id="music-time-total">${formatMusicTime(dur)}</span>
         </div>
         <div class="gramophone-controls">
-          <button id="music-prev-btn" class="gramophone-ctrl" type="button" aria-label="Lagu sebelumnya" ${hasSong ? "" : "disabled"}>
+          <button id="music-prev-btn" class="gramophone-ctrl" type="button" aria-label="Lagu sebelumnya" ${track ? "" : "disabled"}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
           </button>
-          <button id="music-toggle-btn" class="gramophone-ctrl gramophone-ctrl-main" type="button" aria-label="${playing ? "Jeda" : "Putar"}" ${hasSong ? "" : "disabled"}>
-            ${playing
+          <button id="music-toggle-btn" class="gramophone-ctrl gramophone-ctrl-main" type="button" aria-label="${musicPlaying ? "Jeda" : "Putar"}" ${track ? "" : "disabled"}>
+            ${musicPlaying
               ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
               : '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>'}
           </button>
-          <button id="music-next-btn" class="gramophone-ctrl" type="button" aria-label="Lagu berikutnya" ${hasSong ? "" : "disabled"}>
+          <button id="music-next-btn" class="gramophone-ctrl" type="button" aria-label="Lagu berikutnya" ${track ? "" : "disabled"}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
           </button>
         </div>
-        <div id="music-playing-state" class="gramophone-note" role="status">${youtubeNow ? escapeHtml(ytStatusText || "Memuat lagu…") : musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : track ? "Berhenti" : ""}</div>
+        <div id="music-playing-state" class="gramophone-note" role="status">${musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : track ? "Dijeda" : ""}</div>
         <input id="music-file-input" type="file" accept="audio/*" multiple hidden />
-        <div class="gramophone-actions">
-          <button id="music-pick-btn" class="btn gramophone-pick" type="button">${musicTracks.length ? "Tambah lagu dari HP" : "Pilih lagu dari HP"}</button>
-          ${youtubeNow ? `<button id="youtube-stop-btn" class="btn gramophone-stop" type="button">Tutup pemutar YouTube</button>` : ""}
-        </div>
+        <button id="music-pick-btn" class="btn primary gramophone-pick" type="button">${musicTracks.length ? "Tambah lagu dari HP" : "Pilih lagu dari HP"}</button>
         ${musicTracks.length ? `<div class="gramophone-playlist">${playlist}</div>` : ""}
         <div id="music-error" class="gramophone-error" role="alert" ${musicError ? "" : "hidden"}>${escapeHtml(musicError)}</div>
-        <div class="gramophone-web">
-          <div class="gramophone-web-title">Cari judul lagu</div>
-          <div class="gramophone-note">Cari judul lagu: yang berlabel Full diputar penuh lewat YouTube. Diputar lewat YouTube mungkin ada iklan. Lagu komersial tertentu mungkin hanya ada Pratinjau 30 detik dari iTunes.</div>
-          <div class="gramophone-web-row">
-            <input id="music-web-query" class="gramophone-web-input" type="search" placeholder="Cari judul lagu, mis. Perfect / Hati-Hati di Jalan…" aria-label="Cari judul lagu" value="${escapeHtml(webMusicQuery)}" autocomplete="off" ${webMusicBusy ? "disabled" : ""} />
-            <button id="music-web-search-btn" class="btn primary" type="button" ${webMusicBusy ? "disabled" : ""}>${webMusicBusy ? "Mencari…" : "Cari"}</button>
-          </div>
-          ${webMusicMessage ? `<div class="gramophone-note">${escapeHtml(webMusicMessage)}</div>` : ""}
-          ${
-            webMusicResults.length
-              ? `<div class="gramophone-playlist">${webMusicResults
-                  .map(
-                    (r, i) => `
-                    <button class="gramophone-track gramophone-song ${youtubeNow && youtubeNow.queueIndex === i ? "active" : ""}" data-web-music="${i}" type="button">
-                      ${r.artwork ? `<img class="gramophone-song-art" src="${escapeHtml(r.artwork)}" alt="" loading="lazy" />` : ""}
-                      <span class="gramophone-song-text">
-                        <span class="gramophone-track-name">${escapeHtml(r.creator ? `${r.title} — ${r.creator}` : r.title)}</span>
-                        <span class="gramophone-song-album">${r.kind === "youtube" ? `Full · YouTube${r.durationSec ? ` · ${formatMusicTime(r.durationSec)}` : ""}` : r.kind === "full" ? `Full · ${formatMusicTime(r.durationSec)}` : `${r.album ? `${escapeHtml(r.album)} · ` : ""}Pratinjau 30 detik`}</span>
-                      </span>
-                      <span class="gramophone-track-state">${youtubeNow && youtubeNow.queueIndex === i && ytPlaying ? "▶" : "▶"}</span>
-                    </button>`
-                  )
-                  .join("")}</div>`
-              : ""
-          }
-        </div>
-        <div class="gramophone-note">Musik hanya bermain saat aplikasi dibuka.</div>
+        <div class="gramophone-note">Musik hanya bermain saat aplikasi dibuka, dari berkas di HP kamu.</div>
       </div>
   `;
 }
@@ -11026,11 +10669,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
   document.querySelector("#music-toggle-btn")?.addEventListener("click", () => {
-    if (youtubeNow) {
-      // Status hanya berubah dari event IFrame API, bukan tebakan UI.
-      ytCommand(ytPlaying ? "pauseVideo" : "playVideo");
-      return;
-    }
     if (musicIndex < 0) return;
     if (musicAudio.paused) {
       musicError = "";
@@ -11046,20 +10684,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#music-prev-btn")?.addEventListener("click", () => {
-    if (youtubeNow && webMusicResults.length) {
-      const i = (youtubeNow.queueIndex - 1 + webMusicResults.length) % webMusicResults.length;
-      void playWebMusicResult(webMusicResults[i], i);
-      return;
-    }
     stepMusicTrack(-1);
   });
 
   document.querySelector("#music-next-btn")?.addEventListener("click", () => {
-    if (youtubeNow && webMusicResults.length) {
-      const i = (youtubeNow.queueIndex + 1) % webMusicResults.length;
-      void playWebMusicResult(webMusicResults[i], i);
-      return;
-    }
     stepMusicTrack(1);
   });
 
@@ -11067,11 +10695,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     .querySelector<HTMLInputElement>("#music-seek")
     ?.addEventListener("input", (ev) => {
       const input = ev.currentTarget as HTMLInputElement;
-      if (youtubeNow) {
-        const dur = ytDuration || youtubeNow.durationSec;
-        if (dur > 0) { ytCurrentTime = (Number(input.value) / 1000) * dur; ytCommand("seekTo", [ytCurrentTime, true]); syncMusicDom(); }
-        return;
-      }
       const dur = musicAudio.duration;
       if (Number.isFinite(dur) && dur > 0) {
         musicAudio.currentTime = (Number(input.value) / 1000) * dur;
@@ -11086,35 +10709,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         playMusicTrack(idx);
         rerenderPreservingScroll();
       }
-    });
-  });
-
-  const webQueryInput = document.querySelector<HTMLInputElement>("#music-web-query");
-  webQueryInput?.addEventListener("input", () => {
-    webMusicQuery = webQueryInput.value;
-  });
-  webQueryInput?.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      webMusicQuery = webQueryInput.value;
-      void searchWebMusic();
-    }
-  });
-  ensureYtPlayer();
-  document.querySelector<HTMLIFrameElement>("#youtube-embed-frame")?.addEventListener("load", () => { ytListen(); ensureYtPlayer(); window.setTimeout(() => { ytListen(); ensureYtPlayer(); }, 800); });
-  document.querySelector("#youtube-stop-btn")?.addEventListener("click", () => {
-    youtubeNow = null; ytPlaying = false; ytStatusText = ""; ytCurrentTime = 0; ytDuration = 0;
-    rerenderPreservingScroll();
-  });
-  document.querySelector("#music-web-search-btn")?.addEventListener("click", () => {
-    if (webQueryInput) webMusicQuery = webQueryInput.value;
-    void searchWebMusic();
-  });
-  document.querySelectorAll<HTMLElement>("[data-web-music]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.webMusic);
-      const result = webMusicResults[idx];
-      if (result) void playWebMusicResult(result, idx);
     });
   });
 
