@@ -99,6 +99,23 @@ tap_safe_contains() {
   return 1
 }
 
+# tap teks persis hanya di area aman (tidak tertutup nav bawah)
+tap_safe_exact() {
+  local label="$1" i xy x y
+  for i in 1 2 3 4 5 6 7 8; do
+    xy="$(find_xy exact "$label")"
+    if [ -z "$xy" ]; then swipe_up; sleep 1; continue; fi
+    read -r x y <<< "$xy"
+    if [ "$y" -gt 1950 ]; then swipe_up; sleep 1; continue; fi
+    if [ "$y" -lt 350 ]; then swipe_down; sleep 1; continue; fi
+    echo "tap aman persis '$label' di $x $y"
+    adb shell input tap "$x" "$y"
+    return 0
+  done
+  echo "tap aman persis gagal: '$label'"
+  return 1
+}
+
 tap_contains() { tap_mode contains "$1"; }
 
 swipe_up() { adb shell input swipe 540 1700 540 700 350; sleep 1; }
@@ -536,7 +553,7 @@ if grep -qiE "Jepang|Japan" "$OUT/ui-vpn-negara-texts.txt"; then ok "negara serv
 check_absent vpn "tidak menyalakan tunnel"
 # IP publik SEBELUM OpenVPN
 IP_BEFORE=""
-if tap_scroll exact "Cek IP publik"; then
+if tap_safe_exact "Cek IP publik"; then
   sleep 8; dump_texts vpn-ip-before
   IP_BEFORE="$(extract_public_ip "$OUT/ui-vpn-ip-before-texts.txt")"
   note "IP publik sebelum OpenVPN: $IP_BEFORE"
@@ -546,7 +563,7 @@ swipe_down; swipe_down
 printf 'client\ndev tun\nproto udp\nremote vpn.contoh-lain.example 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
 adb push /tmp/musegs-uji.ovpn /sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
-if tap_scroll exact "Impor file .ovpn"; then
+if tap_safe_exact "Impor file .ovpn"; then
   sleep 5; dump_texts vpn-picker
   note "picker ovpn: $(head -15 "$OUT/ui-vpn-picker-texts.txt" | tr '\n' ' ')"
   if tap_contains "musegs-uji" || { tap_mode desc "Show roots"; sleep 3; dump_texts vpn-picker-roots; note "roots picker: $(head -15 "$OUT/ui-vpn-picker-roots-texts.txt" | tr '\n' ' ')"; tap_contains "Downloads" || tap_contains "Download"; sleep 4; dump_texts vpn-picker-dl; note "folder download picker: $(head -15 "$OUT/ui-vpn-picker-dl-texts.txt" | tr '\n' ' ')"; tap_contains "musegs-uji"; }; then
@@ -566,7 +583,7 @@ fi
 # hubungkan profil bawaan VPNGate 1: izin Android + status/error jelas
 tap_scroll contains "Contoh bawaan 1" || true
 sleep 2
-if tap_scroll exact "Hubungkan OpenVPN"; then
+if tap_safe_exact "Hubungkan OpenVPN"; then
   sleep 5; dump_texts vpn-izin
   note "dialog izin VPN: $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
   tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
@@ -578,7 +595,7 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   done
   note "status OpenVPN akhir: $(grep -iE 'OpenVPN|terputus|Gagal|Izin' "$OUT/ui-vpn-status-texts.txt" | head -4 | tr '\n' ' ')"
   if [ "$VPN_DONE" = 1 ]; then
-    tap_scroll exact "Cek IP publik" || true
+    tap_safe_exact "Cek IP publik" || true
     sleep 8; dump_texts vpn-ip-after
     IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after-texts.txt")"
     note "IP publik sesudah OpenVPN: $IP_AFTER (sebelum: $IP_BEFORE)"
@@ -586,7 +603,7 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   
   else
     # Status UI bisa tertinggal dari mesin; bukti penentu adalah IP.
-    tap_scroll exact "Cek IP publik" || true
+    tap_safe_exact "Cek IP publik" || true
     sleep 8; dump_texts vpn-ip-after
     IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after-texts.txt")"
     note "IP publik sesudah percobaan 1: $IP_AFTER (sebelum: $IP_BEFORE)"
@@ -604,7 +621,7 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
     swipe_down; swipe_down; swipe_down
     tap_scroll contains "Contoh bawaan 2" || true
     sleep 2
-    if tap_scroll exact "Hubungkan OpenVPN"; then
+    if tap_safe_exact "Hubungkan OpenVPN"; then
       sleep 4; tap_text "OK" || true
       for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         sleep 5; dump_texts vpn-status2
@@ -612,7 +629,7 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
         if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN" "$OUT/ui-vpn-status2-texts.txt"; then break; fi
       done
       note "status OpenVPN server2: $(grep -iE 'OpenVPN|terputus|Gagal' "$OUT/ui-vpn-status2-texts.txt" | head -4 | tr '\n' ' ')"
-      tap_scroll exact "Cek IP publik" || true
+      tap_safe_exact "Cek IP publik" || true
       sleep 8; dump_texts vpn-ip-after2
       IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after2-texts.txt")"
       note "IP sesudah server2: $IP_AFTER (sebelum: $IP_BEFORE)"
@@ -624,7 +641,7 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
       fi
     fi
   fi
-  tap_scroll exact "Putuskan OpenVPN" || true
+  tap_safe_exact "Putuskan OpenVPN" || true
   sleep 3
 else
   bad "tombol Hubungkan OpenVPN tidak bisa diketuk"
@@ -632,7 +649,7 @@ fi
 swipe_down; swipe_down; swipe_down; swipe_down; swipe_down; swipe_down
 sleep 2; dump_texts vpn-final-pos
 note "posisi akhir VPN: $(head -12 "$OUT/ui-vpn-final-pos-texts.txt" | tr '\n' ' ')"
-if tap_scroll exact "Cek IP publik"; then
+if tap_safe_exact "Cek IP publik"; then
   sleep 10; dump_texts vpn-ip
   note "negara IP akhir: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-ip-texts.txt" | head -6 | tr '\n' ' ')"
   IP_FINAL="$(extract_public_ip "$OUT/ui-vpn-ip-texts.txt")"
