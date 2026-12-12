@@ -7927,7 +7927,7 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
           <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(ipCountryLabel)}</span></div>
           <div class="musegs-monitor-row"><span>Negara server</span><span class="musegs-monitor-val">${escapeHtml(vpnServerCountryLabel || "Mencari negara…")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
-          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions"><button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba server terkuat</button><button id="vpn-try-next-btn" class="btn" type="button">Coba server cadangan berikutnya</button>${vpnUseCustom && customVpn ? `<button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil ini"}</button>` : ""}</div>` : ""}
+          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions">${vpnUseCustom && customVpn ? `<button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil ini"}</button>` : ""}<button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba server terkuat</button><button id="vpn-try-next-btn" class="btn" type="button">Coba server cadangan berikutnya</button></div>` : ""}
           <div class="musegs-monitor-note">Daftar server bawaan per negara di bawah (snapshot server publik gratis VPNGate, bisa penuh/mati). Atau impor file .ovpn dari server/penyedia mana pun:</div>
           ${builtinRows}
           ${customVpn ? `

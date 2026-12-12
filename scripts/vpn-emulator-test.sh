@@ -634,6 +634,7 @@ if tap_safe_exact "Impor file .ovpn"; then
         if grep -qiF "Coba server cadangan berikutnya" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi fallback Coba server cadangan berikutnya tampil di kotak error"; else bad "aksi fallback server cadangan tidak tampil"; fi
         # Hapus profil impor yang gagal: ketuk Hapus profil ini, lalu
         # konfirmasi Yakin hapus profil ini.
+        swipe_down; swipe_down; swipe_down; swipe_down
         if tap_safe_exact "Hapus profil ini"; then
           sleep 3; dump_texts vpn-hapus-konfirmasi
           if tap_safe_exact "Yakin hapus profil ini"; then
