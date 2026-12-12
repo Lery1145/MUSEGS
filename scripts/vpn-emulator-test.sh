@@ -795,7 +795,7 @@ grep -iE "MUSEGS_VPN|VpnStatusLog|AUTH_FAILED|DECRYPT|TLS Error|cipher|PUSH_REPL
 emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 60
 grep -E "^GAGAL" "$RESULTS" > "$OUT/hasil-gagal.txt" || true
 emit_annotation error "Baris GAGAL uji emulator" "$OUT/hasil-gagal.txt" 20
-emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 120
+emit_annotation notice "Hasil uji menyeluruh emulator (ekor)" "$RESULTS" 45
 
 if [ "$FAIL" = "0" ]; then
   echo "HASIL: LULUS SEMUA (Akun, Broadcast, Tambah Akun, Pengaturan, Muse Talk, Polling, Skill, Musik, Judul Lagu Full, Latar Sakura, Monitor, Auto Approve, VPN OpenVPN+Impor+Cek IP, Proxy Manual, tanpa crash)"
