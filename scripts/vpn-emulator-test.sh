@@ -532,6 +532,7 @@ check_marker vpn "Negara IP saat ini"
 check_marker vpn "Negara server"
 sleep 6; dump_texts vpn-negara
 note "negara di layar VPN: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-negara-texts.txt" | head -6 | tr '\n' ' ')"
+if grep -qiE "Jepang|Japan" "$OUT/ui-vpn-negara-texts.txt"; then ok "negara server contoh tampil (Jepang)"; else bad "negara server contoh tidak tampil: $(grep -i negara "$OUT/ui-vpn-negara-texts.txt" | tr '\n' ' ')"; fi
 check_absent vpn "tidak menyalakan tunnel"
 # IP publik SEBELUM OpenVPN
 IP_BEFORE=""
@@ -627,8 +628,10 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
 else
   bad "tombol Hubungkan OpenVPN tidak bisa diketuk"
 fi
-if tap_text "Cek IP publik"; then
+swipe_down; swipe_down; swipe_down
+if tap_scroll exact "Cek IP publik"; then
   sleep 10; dump_texts vpn-ip
+  note "negara IP akhir: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-ip-texts.txt" | head -6 | tr '\n' ' ')"
   IP_FINAL="$(extract_public_ip "$OUT/ui-vpn-ip-texts.txt")"
   if [ -n "$IP_FINAL" ]; then
     ok "Cek IP publik menampilkan IP nyata: $IP_FINAL"

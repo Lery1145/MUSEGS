@@ -1271,12 +1271,34 @@ async function lookupCountryLabel(host: string): Promise<string> {
     if (!answer?.data) throw new Error("host tidak ter-resolve");
     ip = answer.data;
   }
-  const resp = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
-  if (!resp.ok) throw new Error("geolokasi gagal");
-  const geo = await resp.json() as { country_code?: string; country_name?: string; error?: boolean };
-  const code = (geo.country_code ?? "").trim().toUpperCase();
-  if (geo.error || !code) throw new Error("negara tidak ada di hasil geolokasi");
-  let name = geo.country_name ?? code;
+  // ipwho.is utama (ipapi.co sering rate-limit IP bersama), lalu
+  // api.country.is, terakhir ipapi.co. Semua gratis tanpa kunci.
+  let code = "";
+  let name = "";
+  try {
+    const resp = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`);
+    if (resp.ok) {
+      const geo = await resp.json() as { success?: boolean; country_code?: string; country?: string };
+      if (geo.success !== false && geo.country_code) { code = geo.country_code.trim().toUpperCase(); name = geo.country ?? code; }
+    }
+  } catch { /* coba layanan berikutnya */ }
+  if (!code) {
+    try {
+      const resp = await fetch(`https://api.country.is/${encodeURIComponent(ip)}`);
+      if (resp.ok) {
+        const geo = await resp.json() as { country?: string };
+        if (geo.country) { code = geo.country.trim().toUpperCase(); name = code; }
+      }
+    } catch { /* coba layanan berikutnya */ }
+  }
+  if (!code) {
+    const resp = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
+    if (!resp.ok) throw new Error("geolokasi gagal");
+    const geo = await resp.json() as { country_code?: string; country_name?: string; error?: boolean };
+    code = (geo.country_code ?? "").trim().toUpperCase();
+    if (geo.error || !code) throw new Error("negara tidak ada di hasil geolokasi");
+    name = geo.country_name ?? code;
+  }
   try {
     name = new Intl.DisplayNames(["id"], { type: "region" }).of(code) ?? name;
   } catch { /* pakai nama dari layanan */ }
