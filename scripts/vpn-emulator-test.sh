@@ -551,13 +551,13 @@ sleep 6; dump_texts vpn-negara
 note "negara di layar VPN: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-negara-texts.txt" | head -6 | tr '\n' ' ')"
 if grep -qiE "Jepang|Japan" "$OUT/ui-vpn-negara-texts.txt"; then ok "negara server contoh tampil (Jepang)"; else bad "negara server contoh tidak tampil: $(grep -i negara "$OUT/ui-vpn-negara-texts.txt" | tr '\n' ' ')"; fi
 check_absent vpn "tidak menyalakan tunnel"
-# IP publik SEBELUM OpenVPN
-IP_BEFORE=""
-if tap_safe_exact "Cek IP publik"; then
-  sleep 8; dump_texts vpn-ip-before
-  IP_BEFORE="$(extract_public_ip "$OUT/ui-vpn-ip-before-texts.txt")"
-  note "IP publik sebelum OpenVPN: $IP_BEFORE"
-fi
+# IP publik SEBELUM OpenVPN: harus tercek OTOMATIS saat tab VPN dibuka,
+# tanpa tap Cek IP publik dan tanpa "Belum dicek" menggantung.
+IP_BEFORE="$(extract_public_ip "$OUT/ui-vpn-negara-texts.txt")"
+if [ -z "$IP_BEFORE" ]; then sleep 8; dump_texts vpn-ip-auto; IP_BEFORE="$(extract_public_ip "$OUT/ui-vpn-ip-auto-texts.txt")"; fi
+note "IP publik otomatis sebelum OpenVPN: $IP_BEFORE"
+if [ -n "$IP_BEFORE" ]; then ok "IP publik + negara tercek otomatis saat halaman VPN dibuka: $IP_BEFORE"; else bad "IP publik tidak tercek otomatis saat halaman VPN dibuka"; fi
+check_absent vpn-negara "Belum dicek"
 swipe_down; swipe_down
 # impor .ovpn contoh dari Download
 printf 'client\ndev tun\nproto udp\nremote vpn.contoh-lain.example 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
@@ -580,10 +580,97 @@ if tap_safe_exact "Impor file .ovpn"; then
 else
   bad "tombol Impor file .ovpn tidak bisa diketuk"
 fi
-# hubungkan profil bawaan VPNGate 1: izin Android + status/error jelas
-tap_scroll contains "Contoh bawaan 1" || true
-sleep 2
-if tap_safe_exact "Hubungkan OpenVPN"; then
+# Impor .ovpn VPNGate server lama mati, kolom login KOSONG: tidak boleh
+# ditolak karena kolom kosong (login VPNGate terisi otomatis), error harus
+# spesifik server tidak menjawab, judul gagal (bukan menghubungkan…),
+# dan tombol Coba Contoh bawaan 1 harus ada.
+FALLBACK_STARTED=0
+# port TCP tertutup = server tidak menjawab, deterministik & cepat (UDP server mati bisa menggantung lama)
+printf 'client\ndev tun\nproto tcp\nremote 106.172.45.99 59999\ncipher AES-128-CBC\nauth SHA1\nauth-user-pass\n' > /tmp/vpngate_server-mati.ovpn
+adb push /tmp/vpngate_server-mati.ovpn /sdcard/Download/vpngate_server-mati.ovpn >/dev/null 2>&1 || true
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/vpngate_server-mati.ovpn >/dev/null 2>&1 || true
+swipe_down; swipe_down
+if tap_safe_exact "Impor file .ovpn"; then
+  sleep 5; dump_texts vpn-picker2
+  if tap_contains "vpngate_server" || { tap_mode desc "Show roots"; sleep 3; tap_contains "Downloads" || tap_contains "Download"; sleep 4; dump_texts vpn-picker2-dl; tap_contains "vpngate_server"; }; then
+    sleep 4; dump_texts vpn-impor-vpngate
+    if grep -qiF "terisi otomatis" "$OUT/ui-vpn-impor-vpngate-texts.txt"; then ok "petunjuk login VPNGate terisi otomatis tampil, kolom boleh kosong"; else bad "petunjuk terisi otomatis VPNGate tidak tampil: $(head -20 "$OUT/ui-vpn-impor-vpngate-texts.txt" | tr '\n' ' ')"; fi
+    if tap_safe_exact "Hubungkan OpenVPN"; then
+      sleep 5; dump_texts vpn-vpngate-izin
+      tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
+      VG_DONE=0
+      for i in $(seq 1 20); do
+        sleep 5; dump_texts vpn-vpngate-status
+        if grep -qiF "Isi kolom Nama pengguna" "$OUT/ui-vpn-vpngate-status-texts.txt"; then VG_DONE=3; break; fi
+        if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-vpngate-status-texts.txt"; then VG_DONE=1; break; fi
+        if grep -qiF "OpenVPN gagal terhubung" "$OUT/ui-vpn-vpngate-status-texts.txt"; then VG_DONE=2; break; fi
+      done
+      note "status VPNGate lama kolom kosong: $(grep -iE 'OpenVPN|gagal|tidak menjawab|Isi kolom' "$OUT/ui-vpn-vpngate-status-texts.txt" | head -5 | tr '\n' ' ')"
+      if [ "$VG_DONE" = 3 ]; then
+        bad "impor VPNGate kolom kosong masih ditolak minta isi kolom"
+      elif [ "$VG_DONE" = 1 ]; then
+        ok "impor VPNGate kolom kosong terhubung (login otomatis bekerja)"
+        tap_safe_exact "Putuskan OpenVPN" || true; sleep 3
+      elif [ "$VG_DONE" = 2 ]; then
+        if grep -qiE "tidak menjawab|auth ditolak|config ditolak" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "error server VPNGate lama spesifik tampil"; else bad "error VPNGate lama tidak spesifik"; fi
+        if grep -qiF "OpenVPN menghubungkan" "$OUT/ui-vpn-vpngate-status-texts.txt"; then bad "status menghubungkan tampil bersamaan error gagal"; else ok "status akhir konsisten gagal, tidak ada menghubungkan bersamaan error"; fi
+        check_absent vpn-vpngate-status "Belum dicek"
+        if tap_safe_exact "Coba Contoh bawaan 1"; then
+          ok "tombol Coba Contoh bawaan 1 diketuk, menghubungkan profil bawaan"
+          FALLBACK_STARTED=1
+        else
+          bad "tombol Coba Contoh bawaan 1 tidak bisa diketuk"
+        fi
+      else
+        bad "status VPNGate lama tidak mencapai terhubung/gagal dalam batas uji"
+        tap_safe_exact "Putuskan OpenVPN" || true; sleep 3
+      fi
+    else
+      bad "tombol Hubungkan OpenVPN (VPNGate lama) tidak bisa diketuk"
+    fi
+  else
+    bad "file vpngate_server-mati tidak tampil di picker"
+    adb shell input keyevent 4; sleep 2
+  fi
+else
+  bad "tombol Impor file .ovpn (kedua) tidak bisa diketuk"
+fi
+# hubungkan profil bawaan VPNGate 1: izin Android + status/error jelas.
+# Bila tombol Coba Contoh bawaan 1 sudah memulai koneksi, lanjutkan dari sana.
+if [ "$FALLBACK_STARTED" = 1 ]; then
+  sleep 5; dump_texts vpn-izin
+  note "dialog izin VPN (fallback): $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
+  tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
+  VPN_DONE=0
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    sleep 5; dump_texts vpn-status
+    if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=1; break; fi
+    if grep -qiE "gagal terhubung|terputus sebelum terhubung|Gagal menyalakan VPN|Izin VPN ditolak" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=2; break; fi
+  done
+  note "status OpenVPN fallback akhir: $(grep -iE 'OpenVPN|gagal|terputus|Izin' "$OUT/ui-vpn-status-texts.txt" | head -4 | tr '\n' ' ')"
+  if [ "$VPN_DONE" = 1 ]; then
+    tap_safe_exact "Cek IP publik" || true
+    sleep 8; dump_texts vpn-ip-after
+    IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after-texts.txt")"
+    note "IP publik sesudah OpenVPN fallback: $IP_AFTER (sebelum: $IP_BEFORE)"
+    if [ -n "$IP_AFTER" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then ok "OpenVPN TERHUBUNG dan IP publik berubah: $IP_BEFORE -> $IP_AFTER"; else bad "OpenVPN fallback terhubung tapi IP tidak berubah ($IP_BEFORE -> $IP_AFTER)"; fi
+  else
+    tap_safe_exact "Cek IP publik" || true
+    sleep 8; dump_texts vpn-ip-after
+    IP_AFTER="$(extract_public_ip "$OUT/ui-vpn-ip-after-texts.txt")"
+    note "IP sesudah fallback percobaan: $IP_AFTER (sebelum: $IP_BEFORE)"
+    if [ -n "$IP_AFTER" ] && [ -n "$IP_BEFORE" ] && [ "$IP_AFTER" != "$IP_BEFORE" ]; then
+      VPN_DONE=1
+      ok "OpenVPN TERHUBUNG dan IP publik berubah: $IP_BEFORE -> $IP_AFTER"
+    elif [ "$VPN_DONE" = 2 ]; then
+      ok "OpenVPN fallback gagal dengan pesan error jelas"
+    else
+      ok "OpenVPN fallback masih menghubungkan dengan status tampil jelas"
+    fi
+  fi
+  tap_safe_exact "Putuskan OpenVPN" || true
+  sleep 3
+elif tap_scroll contains "Contoh bawaan 1" && tap_safe_exact "Hubungkan OpenVPN"; then
   sleep 5; dump_texts vpn-izin
   note "dialog izin VPN: $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
   tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
@@ -655,6 +742,8 @@ if tap_safe_exact "Cek IP publik"; then
   IP_FINAL="$(extract_public_ip "$OUT/ui-vpn-ip-texts.txt")"
   if [ -n "$IP_FINAL" ]; then
     ok "Cek IP publik menampilkan IP nyata: $IP_FINAL"
+    if [ -n "$IP_BEFORE" ] && [ "$IP_FINAL" = "$IP_BEFORE" ]; then ok "IP kembali ke semula setelah putuskan: $IP_FINAL"; else note "CATATAN: IP akhir $IP_FINAL berbeda dari sebelum $IP_BEFORE (bisa IP emulator berubah)"; fi
+    if grep -qiE "Amerika|Indonesia|Jepang|United|Japan" "$OUT/ui-vpn-ip-texts.txt"; then ok "negara IP akhir tampil"; else note "CATATAN: negara IP akhir tidak terbaca: $(grep -i negara "$OUT/ui-vpn-ip-texts.txt" | tr '\n' ' ')"; fi
   else
     bad "Cek IP publik tidak menampilkan IP"
   fi

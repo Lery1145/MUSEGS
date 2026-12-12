@@ -1249,6 +1249,26 @@ type VpnStatus = {
 let vpnStatus: VpnStatus = { state: "IDLE", autoStart: true, permissionGranted: false };
 let vpnBusy = false;
 let vpnMessage = "";
+let vpnFailed = false;
+let vpnIpChecking = false;
+let vpnIpCheckFailed = false;
+let vpnIpLastAutoCheck = 0;
+function isVpnGateProfile(name: string, config: string): boolean {
+  return /vpngate/i.test(name) || /vpngate|softether|packetix/i.test(config);
+}
+function classifyVpnError(detail: string): string {
+  const d = detail.toLowerCase();
+  if (/auth_failed|authentication failed|auth failure|login failed|bad credentials/.test(d)) {
+    return "OpenVPN gagal: nama pengguna/kata sandi ditolak server (auth ditolak). Periksa kolom login, atau coba Contoh bawaan 1.";
+  }
+  if (/bad cipher|unsupported.*(cipher|option)|no such option|options error|config.*(error|invalid|rejected)|tls.*(error|handshake.*fail)|certificate.*(fail|invalid|verify)/.test(d)) {
+    return "OpenVPN gagal: config ditolak mesin/server (cipher/sertifikat/opsi tidak cocok). Impor .ovpn lain, atau coba Contoh bawaan 1.";
+  }
+  if (/timed out|timeout|unreachable|no route|connection reset|transport error|network is unreachable|name or service not known|resolve.*fail/.test(d)) {
+    return "OpenVPN gagal: server tidak menjawab (mungkin mati/penuh atau port diblokir). Server lama tidak bisa dihidupkan dari aplikasi — coba Contoh bawaan 1 atau impor .ovpn server lain.";
+  }
+  return "OpenVPN gagal: server tidak menjawab/menolak koneksi sebelum terhubung (mungkin mati/penuh). Coba Contoh bawaan 1 atau impor .ovpn server lain.";
+}
 // Negara IP publik + negara server OpenVPN (geolokasi ipapi.co; host
 // diselesaikan dulu lewat dns.google). Gagal lookup = "belum diketahui",
 // tidak pernah ditebak.
@@ -1329,46 +1349,81 @@ let vpnAutoTried = false;
 
 async function refreshVpnStatus(checkIp = false): Promise<void> {
   if (!snapshot || snapshot.platform !== "android") return;
+  if (checkIp) { vpnIpChecking = true; vpnIpLastAutoCheck = Date.now(); }
   try {
     const next = await invoke<VpnStatus>(checkIp ? "vpn_check_ip" : "vpn_status");
-    const changed =
-      next.state !== vpnStatus.state ||
-      next.autoStart !== vpnStatus.autoStart ||
-      next.publicIp !== vpnStatus.publicIp ||
-      next.error !== vpnStatus.error;
     const prevState = vpnStatus.state;
+    const prevIp = vpnStatus.publicIp;
     vpnStatus = { ...vpnStatus, ...next };
-    if (next.error && next.state !== "CONNECTED") vpnMessage = next.error;
-    else if (prevState === "CONNECTING" && next.state !== "CONNECTING" && next.state !== "CONNECTED") {
-      vpnMessage = "OpenVPN terputus sebelum terhubung. Server mungkin penuh/mati atau config ditolak — coba profil/server lain.";
+    if (checkIp) {
+      // Hasil cek IP adalah kebenaran terbaru; jangan pertahankan IP basi
+      // (mis. IP VPN sesudah putuskan) bila cek gagal.
+      vpnStatus.publicIp = next.publicIp;
+      vpnIpCheckFailed = !next.publicIp;
+    }
+    if (next.state === "CONNECTED") {
+      vpnFailed = false;
+      if (prevState !== "CONNECTED") {
+        vpnMessage = "";
+        if (!checkIp) { vpnStatus.publicIp = undefined; void refreshVpnStatus(true); }
+      }
+    } else if (next.error && (prevState === "CONNECTING" || vpnFailed)) {
+      // Error dari mesin = status akhir gagal, walau state lokal masih
+      // CONNECTING. Judul dan kotak error harus konsisten.
+      vpnFailed = true;
+      vpnStatus.state = "IDLE";
+      vpnMessage = classifyVpnError(next.error);
+    } else if (prevState === "CONNECTING" && next.state !== "CONNECTING") {
+      vpnFailed = true;
+      vpnMessage = classifyVpnError("");
+      void refreshVpnStatus(true);
     }
     ensureVpnCountries();
+    const changed =
+      next.state !== prevState || vpnStatus.publicIp !== prevIp ||
+      next.autoStart !== undefined || checkIp;
     if (changed && mobileTab === "vpn") rerenderPreservingScroll();
     if (next.state === "CONNECTED" && !vpnStatus.publicIp && !checkIp) {
       void refreshVpnStatus(true);
     }
   } catch {
-    // Bukan Android / plugin belum siap: biarkan status apa adanya.
+    if (checkIp) vpnIpCheckFailed = true;
+  } finally {
+    if (checkIp) {
+      vpnIpChecking = false;
+      if (mobileTab === "vpn") rerenderPreservingScroll();
+    }
   }
 }
 
+function maybeAutoCheckVpnIp(): void {
+  if (vpnIpChecking || vpnStatus.publicIp) return;
+  if (Date.now() - vpnIpLastAutoCheck < 30000) return;
+  vpnIpLastAutoCheck = Date.now();
+  void refreshVpnStatus(true);
+}
 async function startVpn(): Promise<void> {
   if (vpnBusy) return;
   vpnBusy = true;
   vpnMessage = "";
+  vpnFailed = false;
   rerenderPreservingScroll();
   try {
     const useCustom = vpnUseCustom && customVpn;
-    if (useCustom && customVpn?.needsAuth && !vpnUsername.trim() && !/<auth-user-pass>/i.test(customVpn.config)) {
-      vpnMessage = "Config .ovpn ini meminta nama pengguna/kata sandi. Isi kolom Nama pengguna OpenVPN dan Kata sandi OpenVPN dulu.";
+    const vpnGate = !useCustom || isVpnGateProfile(customVpn!.name, customVpn!.config);
+    const hasEmbeddedAuth = useCustom ? /<auth-user-pass>/i.test(customVpn!.config) : false;
+    if (useCustom && customVpn?.needsAuth && !vpnUsername.trim() && !hasEmbeddedAuth && !vpnGate) {
+      vpnFailed = true;
+      vpnMessage = "OpenVPN gagal: config server lain ini meminta nama pengguna/kata sandi, tapi kolomnya kosong. Isi kolom Nama pengguna OpenVPN dan Kata sandi OpenVPN dulu.";
       return;
     }
     let config = useCustom ? customVpn!.config : vpnProfile().config;
     if (vpnUsername.trim() || vpnPassword) {
       config = configWithCredentials(config, vpnUsername.trim(), vpnPassword);
-    } else if (!useCustom) {
-      // Hanya profil contoh bawaan VPNGate yang memakai login publik
-      // standarnya; config impor dari server lain tidak dipaksa apa pun.
+    } else if (vpnGate && !hasEmbeddedAuth) {
+      // Login publik standar bersama VPNGate diisi otomatis di dalam
+      // aplikasi (contoh bawaan maupun .ovpn VPNGate impor). Nilainya
+      // tidak ditampilkan di UI/log. Server lain tetap manual di atas.
       config = configWithCredentials(config, "vpn", "vpn");
     }
     vpnStatus = { ...vpnStatus, state: "CONNECTING" };
@@ -1376,8 +1431,13 @@ async function startVpn(): Promise<void> {
     const next = await invoke<VpnStatus>("vpn_start", { config });
     vpnStatus = { ...vpnStatus, ...next };
     if (next.state === "PERMISSION_NOT_GRANTED") {
+      vpnFailed = true;
       vpnMessage =
         "Izin VPN ditolak. Nyalakan lagi lalu pilih Izinkan pada dialog sistem Android.";
+    } else if (next.error && next.state !== "CONNECTED") {
+      vpnFailed = true;
+      vpnStatus.state = "IDLE";
+      vpnMessage = classifyVpnError(next.error);
     }
   } catch (err) {
     vpnStatus = { ...vpnStatus, state: "IDLE" };
@@ -1389,7 +1449,8 @@ async function startVpn(): Promise<void> {
           : err != null
             ? String(err)
             : "";
-    vpnMessage = `Gagal menyalakan VPN${detail ? `: ${detail}` : ""}`;
+    vpnFailed = true;
+    vpnMessage = classifyVpnError(detail);
   } finally {
     vpnBusy = false;
     rerenderPreservingScroll();
@@ -7798,6 +7859,7 @@ function renderMobileMonitorTab(state: ManagerSnapshot): string {
 
 function renderMobileVpnTab(state: ManagerSnapshot): string {
   ensureVpnCountries();
+  maybeAutoCheckVpnIp();
   const proxyRows = state.accounts.length === 0
     ? `<div class="musegs-monitor-empty">Belum ada akun. Proxy manual diatur per akun saat menambah akun.</div>`
     : state.accounts.map((acc) => {
@@ -7806,11 +7868,15 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
       }).join("");
   const st = vpnStatus.state;
   const statusLabel = st === "CONNECTED" ? "OpenVPN terhubung"
-    : st === "CONNECTING" ? "OpenVPN menghubungkan…"
+    : vpnFailed ? "OpenVPN gagal terhubung"
+    : st === "CONNECTING" || vpnBusy ? "OpenVPN menghubungkan…"
     : st === "PERMISSION_NOT_GRANTED" ? "Izin VPN belum diberikan"
     : "OpenVPN belum terhubung";
   const connected = st === "CONNECTED";
-  const connecting = st === "CONNECTING" || vpnBusy;
+  const connecting = !vpnFailed && (st === "CONNECTING" || vpnBusy);
+  const ipLabel = vpnStatus.publicIp || (vpnIpChecking ? "Mengecek…" : vpnIpCheckFailed ? "belum diketahui" : "Mengecek…");
+  const ipCountryLabel = vpnStatus.publicIp ? (vpnIpCountryLabel || "Mencari negara…") : (vpnIpChecking ? "Mengecek…" : vpnIpCheckFailed ? "negara belum diketahui" : "Mengecek…");
+  const customIsVpnGate = !!(vpnUseCustom && customVpn && isVpnGateProfile(customVpn.name, customVpn.config));
   const builtinRows = VPN_SERVERS.map((srv, i) => `
     <button class="musegs-vpn-server ${!vpnUseCustom && i === vpnServerIndex ? "active" : ""}" data-vpn-server="${i}" type="button">
       <span>${escapeHtml(srv.name)}</span>
@@ -7825,10 +7891,11 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
         <div class="musegs-vpn-card">
           <div class="musegs-vpn-status">OpenVPN</div>
           <div class="musegs-vpn-name">${statusLabel}</div>
-          <div class="musegs-monitor-row"><span>IP publik</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp || "Belum dicek")}</span></div>
-          <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp ? (vpnIpCountryLabel || "Mencari negara…") : "Belum dicek")}</span></div>
+          <div class="musegs-monitor-row"><span>IP publik</span><span class="musegs-monitor-val">${escapeHtml(ipLabel)}</span></div>
+          <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(ipCountryLabel)}</span></div>
           <div class="musegs-monitor-row"><span>Negara server</span><span class="musegs-monitor-val">${escapeHtml(vpnServerCountryLabel || "Mencari negara…")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
+          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions"><button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba Contoh bawaan 1</button></div>` : ""}
           <div class="musegs-monitor-note">Impor file .ovpn dari server/penyedia mana pun. Profil bawaan di bawah hanya contoh opsional:</div>
           ${builtinRows}
           ${customVpn ? `
@@ -7837,6 +7904,7 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
             <span class="musegs-monitor-val">${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}</span>
           </button>` : ""}
           ${vpnUseCustom && customVpn ? `<div class="musegs-monitor-note">Profil terimpor: ${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}${customVpn.cipher ? ` · cipher ${escapeHtml(customVpn.cipher)}` : ""}${customVpn.auth ? ` · auth ${escapeHtml(customVpn.auth)}` : ""}</div>` : ""}
+          ${customIsVpnGate ? `<div class="musegs-monitor-note">Profil VPNGate: login terisi otomatis untuk VPNGate, kolom di bawah boleh kosong.</div>` : ""}
           <label class="musegs-monitor-note" for="vpn-username-input">Nama pengguna OpenVPN (bila diminta server)</label>
           <input id="vpn-username-input" class="modal-input" type="text" autocomplete="username" value="${escapeHtml(vpnUsername)}" placeholder="Nama pengguna OpenVPN" />
           <label class="musegs-monitor-note" for="vpn-password-input">Kata sandi OpenVPN (bila diminta server)</label>
@@ -10651,11 +10719,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           // pilihan tetap berlaku selama aplikasi dibuka
         }
         vpnMessage = "";
-        vpnStatus = { ...vpnStatus, error: undefined, publicIp: undefined };
+        vpnFailed = false;
+        vpnStatus = { ...vpnStatus, error: undefined };
         rerenderPreservingScroll();
       });
     });
 
+  document.querySelector("#vpn-try-builtin1-btn")?.addEventListener("click", () => {
+    vpnServerIndex = 0;
+    vpnUseCustom = false;
+    try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
+    try { localStorage.setItem("musegs-vpn-server", "0"); } catch { /* abaikan */ }
+    vpnMessage = "";
+    vpnFailed = false;
+    vpnStatus = { ...vpnStatus, error: undefined };
+    rerenderPreservingScroll();
+    void startVpn();
+  });
   document.querySelector("#vpn-start-btn")?.addEventListener("click", () => {
     void startVpn();
   });
@@ -10665,12 +10745,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     try {
       vpnStatus = { ...vpnStatus, ...(await invoke<VpnStatus>("vpn_stop")) };
       vpnStatus.publicIp = undefined;
+      vpnFailed = false;
+      vpnMessage = "";
     } catch {
       // status akan disegarkan oleh polling
     } finally {
       vpnBusy = false;
       rerenderPreservingScroll();
       void refreshVpnStatus();
+      window.setTimeout(() => { void refreshVpnStatus(true); }, 2500);
     }
   });
   document.querySelectorAll<HTMLElement>("[data-broadcast-template]").forEach((btn) => {
@@ -10732,6 +10815,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     vpnUseCustom = true;
     try { localStorage.setItem("musegs-vpn-source", "custom"); } catch { /* abaikan */ }
     vpnMessage = "";
+    vpnFailed = false;
     rerenderPreservingScroll();
   });
   document.querySelector<HTMLInputElement>("#vpn-ovpn-input")?.addEventListener("change", async (ev) => {
