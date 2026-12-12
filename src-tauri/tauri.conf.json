@@ -12,7 +12,7 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' blob: data: https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; connect-src 'self' https://pipedapi.kavin.rocks https://pipedapi.adminforge.de https://api.piped.yt https://pipedapi-libre.kavin.rocks https://inv.nadeko.net https://invidious.nerdvpn.de https://yt.artemislena.eu https://invidious.jing.rocks ipc: http://ipc.localhost https://cdn.jsdelivr.net https://raw.githubusercontent.com https://api.audius.co https://itunes.apple.com https://audio-ssl.itunes.apple.com https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' blob: data: https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; connect-src 'self' https://pipedapi.kavin.rocks https://pipedapi.adminforge.de https://api.piped.yt https://pipedapi-libre.kavin.rocks https://inv.nadeko.net https://invidious.nerdvpn.de https://yt.artemislena.eu https://invidious.jing.rocks ipc: http://ipc.localhost https://cdn.jsdelivr.net https://raw.githubusercontent.com https://api.audius.co https://creatornode.audius.co https://*.audius.co https://itunes.apple.com https://audio-ssl.itunes.apple.com https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com"
     }
   },
   "bundle": {

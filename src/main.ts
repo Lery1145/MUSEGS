@@ -1675,6 +1675,26 @@ async function playWebMusicResult(result: WebMusicResult): Promise<void> {
       url: result.url,
     });
   }
+  // Stream Audius dialihkan ke creatornode dan di sebagian WebView macet di
+  // "Memuat" tanpa error. Unduh dulu sebagai blob lalu putar dari blob;
+  // kalau unduhan gagal, kembali ke stream langsung.
+  if (result.url.includes("api.audius.co") && !musicTracks[idx].url.startsWith("blob:")) {
+    musicIndex = idx;
+    musicLoading = true;
+    musicWantPlay = true;
+    rerenderPreservingScroll();
+    scrollMusicPlayerIntoView();
+    try {
+      const res = await fetch(result.url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("file kosong");
+      musicTracks[idx].url = URL.createObjectURL(blob);
+    } catch {
+      // tetap coba stream langsung di bawah
+    }
+    if (musicIndex !== idx || !musicWantPlay) return;
+  }
   playMusicTrack(idx);
   rerenderPreservingScroll();
   scrollMusicPlayerIntoView();

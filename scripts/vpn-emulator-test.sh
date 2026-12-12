@@ -474,7 +474,7 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
       if tap_safe_contains "Full · Audius"; then
         sleep 3
         DUR_OK=0; JEDA_OK=0
-        for i in 1 2 3 4 5 6; do
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
           sleep 5; dump_texts lagu-putar
           if python3 - "$OUT/ui-lagu-putar-texts.txt" <<'PYEOF'
 import re, sys
