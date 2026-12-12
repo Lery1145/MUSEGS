@@ -133,13 +133,20 @@ object MusegsVpn {
     }
 
     private fun sanitizeConfig(raw: String): String {
+        val hasInlineAuth = raw.contains("<auth-user-pass>")
+        val asksAuth = raw.lines().any {
+            val l = it.trim().lowercase().removePrefix("#").trim()
+            l.startsWith("auth-user-pass")
+        }
         val kept = raw.lines().filterNot { line ->
             val t = line.trim().lowercase()
             t.startsWith("cipher ") || t.startsWith("data-ciphers") ||
                 t.startsWith("keysize") || t.startsWith("connect-retry") ||
-                t.startsWith("auth-user-pass")
+                // Baris auth-user-pass polos dibuang; blok inline
+                // <auth-user-pass> milik pengguna dipertahankan apa adanya.
+                (t.startsWith("auth-user-pass") && !hasInlineAuth)
         }
-        return (kept + listOf(
+        val extra = mutableListOf(
             "",
             "cipher AES-128-CBC",
             "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:AES-128-CBC",
@@ -150,16 +157,14 @@ object MusegsVpn {
             "connect-retry 1 1",
             "connect-retry-max 1",
             "block-ipv6",
-            // VPNGate (SoftEther) meminta login publik vpn/vpn; config
-            // bawaan hanya memuat "#auth-user-pass" (nonaktif), jadi
-            // tanpa ini server menolak / mesin menunggu kredensial.
-            "<auth-user-pass>",
-            "vpn",
-            "vpn",
-            "</auth-user-pass>",
-        )).joinToString("\n")
+        )
+        if (asksAuth && !hasInlineAuth) {
+            // VPNGate (SoftEther) meminta login publik standar; diisi
+            // otomatis supaya pengguna tidak diminta mengetiknya.
+            extra += listOf("<auth-user-pass>", "vpn", "vpn", "</auth-user-pass>")
+        }
+        return (kept + extra).joinToString("\n")
     }
-
     private fun bindForState(context: Context) {
         if (bound) return
         try {

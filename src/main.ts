@@ -1205,6 +1205,24 @@ let vpnServerIndex = (() => {
 function vpnProfile() {
   return VPN_SERVERS[vpnServerIndex];
 }
+type CustomVpnProfile = { name: string; config: string; server: string; port: number; proto: string };
+let customVpn: CustomVpnProfile | null = (() => {
+  try { const raw = localStorage.getItem("musegs-vpn-custom"); return raw ? JSON.parse(raw) as CustomVpnProfile : null; } catch { return null; }
+})();
+let vpnUseCustom = (() => { try { return localStorage.getItem("musegs-vpn-source") === "custom"; } catch { return false; } })();
+function parseOvpnProfile(name: string, config: string): CustomVpnProfile {
+  let server = ""; let port = 1194; let proto = "udp";
+  for (const line of config.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith("#") || t.startsWith(";")) continue;
+    const parts = t.split(/\s+/);
+    if (parts[0] === "remote" && parts[1]) { server = parts[1]; if (parts[2]) port = Number(parts[2]) || port; if (parts[3]) proto = parts[3].toLowerCase(); }
+    if (parts[0] === "proto" && parts[1]) proto = parts[1].toLowerCase();
+  }
+  if (!server) throw new Error("file .ovpn tidak memuat baris remote (server)");
+  if (!/^\s*dev\s+tun/m.test(config)) throw new Error("file .ovpn bukan mode dev tun");
+  return { name, config, server, port, proto: proto.toUpperCase() };
+}
 
 type VpnStatus = {
   state: string;
@@ -1228,6 +1246,7 @@ async function refreshVpnStatus(checkIp = false): Promise<void> {
       next.publicIp !== vpnStatus.publicIp ||
       next.error !== vpnStatus.error;
     vpnStatus = { ...vpnStatus, ...next };
+    if (next.error && next.state !== "CONNECTED") vpnMessage = next.error;
     if (changed && mobileTab === "vpn") rerenderPreservingScroll();
     if (next.state === "CONNECTED" && !vpnStatus.publicIp && !checkIp) {
       void refreshVpnStatus(true);
@@ -1243,7 +1262,7 @@ async function startVpn(): Promise<void> {
   vpnMessage = "";
   rerenderPreservingScroll();
   try {
-    const config = vpnProfile().config;
+    const config = vpnUseCustom && customVpn ? customVpn.config : vpnProfile().config;
     vpnStatus = { ...vpnStatus, state: "CONNECTING" };
     rerenderPreservingScroll();
     const next = await invoke<VpnStatus>("vpn_start", { config });
@@ -1294,7 +1313,45 @@ let musicLoading = false;
 let musicWantPlay = false;
 let musicResumeTries = 0;
 type WebMusicResult = { title: string; creator: string; album: string; artwork: string; url: string; kind: "youtube" | "full" | "preview"; durationSec: number; videoId?: string };
-let youtubeNow: { videoId: string; title: string; creator: string } | null = null;
+let youtubeNow: { videoId: string; title: string; creator: string; queueIndex: number; durationSec: number } | null = null;
+// Status pemutar YouTube resmi (IFrame API) — satu-satunya sumber status
+// saat lagu YouTube diputar, agar kontrol gramafon mengontrol lagu itu.
+let ytPlaying = false;
+let ytCurrentTime = 0;
+let ytDuration = 0;
+let ytStatusText = "";
+function isMusicPlaying(): boolean { return youtubeNow ? ytPlaying : musicPlaying; }
+function ytCommand(func: string, args: unknown[] = []): void {
+  const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube-nocookie.com");
+}
+function ytListen(): void {
+  const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: "musegs-yt" }), "https://www.youtube-nocookie.com");
+}
+window.addEventListener("message", (ev) => {
+  if (!youtubeNow) return;
+  if (ev.origin !== "https://www.youtube-nocookie.com" && ev.origin !== "https://www.youtube.com") return;
+  let data: any = ev.data;
+  if (typeof data === "string") { try { data = JSON.parse(data); } catch { return; } }
+  if (!data || typeof data !== "object") return;
+  const info = data.info ?? {};
+  if (typeof info.currentTime === "number") ytCurrentTime = info.currentTime;
+  if (typeof info.duration === "number" && info.duration > 0) ytDuration = info.duration;
+  const state = data.event === "onStateChange" ? data.info : info.playerState;
+  if (typeof state === "number") {
+    if (state === 1) { ytPlaying = true; ytStatusText = "Sedang diputar"; }
+    else if (state === 2) { ytPlaying = false; ytStatusText = "Dijeda"; }
+    else if (state === 3) { ytStatusText = "Memuat lagu…"; }
+    else if (state === 0) {
+      ytPlaying = false; ytStatusText = "Berhenti";
+      const nxt = youtubeNow.queueIndex + 1;
+      if (nxt < webMusicResults.length) { void playWebMusicResult(webMusicResults[nxt], nxt); return; }
+    }
+  }
+  syncMusicDom();
+});
+window.setInterval(() => { if (youtubeNow) ytListen(); }, 1000);
 let webMusicQuery = "";
 let webMusicResults: WebMusicResult[] = [];
 let webMusicBusy = false;
@@ -1310,31 +1367,35 @@ function formatMusicTime(sec: number): string {
 }
 
 function syncMusicDom(): void {
+  const playing = isMusicPlaying();
   const vinyl = document.querySelector<HTMLElement>(".gramophone-vinyl");
-  vinyl?.classList.toggle("spinning", musicPlaying);
+  vinyl?.classList.toggle("spinning", playing);
   const navDisc = document.querySelector<HTMLElement>(".mobile-nav-music-disc");
-  navDisc?.classList.toggle("spinning", musicPlaying);
+  navDisc?.classList.toggle("spinning", playing);
   const arm = document.querySelector<HTMLElement>(".gramophone-tonearm");
-  arm?.classList.toggle("on-record", musicPlaying);
+  arm?.classList.toggle("on-record", playing);
   const toggle = document.querySelector<HTMLElement>("#music-toggle-btn");
   if (toggle) {
-    toggle.innerHTML = musicPlaying
+    toggle.innerHTML = playing
       ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
       : '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-    toggle.setAttribute("aria-label", musicPlaying ? "Jeda" : "Putar");
+    toggle.setAttribute("aria-label", playing ? "Jeda" : "Putar");
   }
+  const curSec = youtubeNow ? ytCurrentTime : musicAudio.currentTime;
+  const dur = youtubeNow ? (ytDuration || youtubeNow.durationSec) : musicAudio.duration;
   const seek = document.querySelector<HTMLInputElement>("#music-seek");
-  const dur = musicAudio.duration;
   if (seek && Number.isFinite(dur) && dur > 0 && document.activeElement !== seek) {
-    seek.value = String(Math.round((musicAudio.currentTime / dur) * 1000));
+    seek.value = String(Math.round((curSec / dur) * 1000));
   }
   const cur = document.querySelector<HTMLElement>("#music-time-current");
-  if (cur) cur.textContent = formatMusicTime(musicAudio.currentTime);
+  if (cur) cur.textContent = formatMusicTime(curSec);
   const total = document.querySelector<HTMLElement>("#music-time-total");
   if (total) total.textContent = formatMusicTime(dur);
   const playState = document.querySelector<HTMLElement>("#music-playing-state");
   if (playState) {
-    playState.textContent = musicPlaying ? "Sedang diputar" : musicLoading || musicWantPlay ? "Memuat lagu…" : musicIndex >= 0 ? "Berhenti" : "";
+    playState.textContent = youtubeNow
+      ? (ytStatusText || "Memuat lagu…")
+      : musicPlaying ? "Sedang diputar" : musicLoading || musicWantPlay ? "Memuat lagu…" : musicIndex >= 0 ? "Berhenti" : "";
   }
   const err = document.querySelector<HTMLElement>("#music-error");
   if (err) {
@@ -1342,7 +1403,6 @@ function syncMusicDom(): void {
     err.hidden = !musicError;
   }
 }
-
 function reportMusicPlayError(err: unknown): void {
   musicPlaying = false;
   musicLoading = false;
@@ -1355,6 +1415,7 @@ function reportMusicPlayError(err: unknown): void {
 
 function playMusicTrack(index: number): void {
   if (index < 0 || index >= musicTracks.length) return;
+  youtubeNow = null; ytPlaying = false; ytStatusText = "";
   musicIndex = index;
   const track = musicTracks[index];
   if (musicAudio.src !== track.url) {
@@ -1617,18 +1678,19 @@ async function searchWebMusic(): Promise<void> {
 function scrollMusicPlayerIntoView(): void {
   window.setTimeout(() => {
     document
-      .querySelector<HTMLElement>(".youtube-player, .gramophone-controls")
+      .querySelector<HTMLElement>(".gramophone-wrap")
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, 80);
 }
 
-async function playWebMusicResult(result: WebMusicResult): Promise<void> {
+async function playWebMusicResult(result: WebMusicResult, queueIndex = -1): Promise<void> {
   musicError = "";
   webMusicMessage = "";
   if (result.kind === "youtube" && result.videoId) {
     musicWantPlay = false;
     if (!musicAudio.paused) musicAudio.pause();
-    youtubeNow = { videoId: result.videoId, title: result.title, creator: result.creator };
+    youtubeNow = { videoId: result.videoId, title: result.title, creator: result.creator, queueIndex, durationSec: result.durationSec };
+    ytPlaying = false; ytCurrentTime = 0; ytDuration = result.durationSec || 0; ytStatusText = "Memuat lagu…";
     rerenderPreservingScroll();
     scrollMusicPlayerIntoView();
     return;
@@ -5634,7 +5696,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="musegs-vpn-actions">
               <button id="vpn-check-ip-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>Cek IP publik</button>
             </div>
-            <div class="modal-hint">MUSEGS tidak menyalakan tunnel VPN bawaan. Nyalakan VPN dari aplikasi VPN di HP bila perlu, cek IP publik di sini, dan atur proxy manual per akun di bagian Lanjutan di bawah.</div>
+            <div class="modal-hint">OpenVPN bisa dihubungkan dari tab VPN (profil bawaan VPNGate atau impor file .ovpn). Di sini cek IP publik, dan atur proxy manual per akun di bagian Lanjutan di bawah.</div>
           </div>
           ` : ""}
           ${supportsProxy ? `<details class="musegs-advanced"><summary>Lanjutan: Proxy khusus</summary>
@@ -7894,6 +7956,18 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
         const proxy = acc.proxyUrl?.trim();
         return `<div class="musegs-monitor-row"><span>${escapeHtml(localizeAccountAlias(acc.alias))}</span><span class="musegs-monitor-val">${escapeHtml(proxy || "Tanpa proxy")}</span></div>`;
       }).join("");
+  const st = vpnStatus.state;
+  const statusLabel = st === "CONNECTED" ? "OpenVPN terhubung"
+    : st === "CONNECTING" ? "OpenVPN menghubungkan…"
+    : st === "PERMISSION_NOT_GRANTED" ? "Izin VPN belum diberikan"
+    : "OpenVPN belum terhubung";
+  const connected = st === "CONNECTED";
+  const connecting = st === "CONNECTING" || vpnBusy;
+  const builtinRows = VPN_SERVERS.map((srv, i) => `
+    <button class="musegs-vpn-server ${!vpnUseCustom && i === vpnServerIndex ? "active" : ""}" data-vpn-server="${i}" type="button">
+      <span>${escapeHtml(srv.name)}</span>
+      <span class="musegs-monitor-val">${srv.server}:${srv.port} ${srv.proto}</span>
+    </button>`).join("");
   return `
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">VPN</div>
@@ -7901,14 +7975,26 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
     <div class="mobile-im-scroll">
       <div class="musegs-vpn">
         <div class="musegs-vpn-card">
-          <div class="musegs-vpn-status">Cek VPN</div>
-          <div class="musegs-vpn-name">Status koneksi saat ini</div>
+          <div class="musegs-vpn-status">OpenVPN</div>
+          <div class="musegs-vpn-name">${statusLabel}</div>
           <div class="musegs-monitor-row"><span>IP publik</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp || "Belum dicek")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
+          <div class="musegs-monitor-note">Profil bawaan VPNGate (server bisa penuh/mati, status di atas dari mesin VPN):</div>
+          ${builtinRows}
+          ${customVpn ? `
+          <button class="musegs-vpn-server ${vpnUseCustom ? "active" : ""}" id="vpn-custom-select" type="button">
+            <span>${escapeHtml(customVpn.name)}</span>
+            <span class="musegs-monitor-val">${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}</span>
+          </button>` : ""}
+          <input id="vpn-ovpn-input" type="file" accept=".ovpn,text/plain" hidden />
           <div class="musegs-vpn-actions">
-            <button id="vpn-check-ip-btn" class="btn primary" type="button">Cek IP publik</button>
+            <button id="vpn-import-btn" class="btn" type="button">Impor file .ovpn</button>
+            ${connected || connecting
+              ? `<button id="vpn-stop-btn" class="btn primary" type="button">Putuskan OpenVPN</button>`
+              : `<button id="vpn-start-btn" class="btn primary" type="button">Hubungkan OpenVPN</button>`}
+            <button id="vpn-check-ip-btn" class="btn" type="button">Cek IP publik</button>
           </div>
-          <div class="musegs-monitor-note">MUSEGS tidak menyalakan tunnel VPN bawaan. Nyalakan VPN dari aplikasi VPN di HP bila perlu, lalu cek IP publik di sini untuk memastikan IP sudah berubah.</div>
+          <div class="musegs-monitor-note">Hubungkan akan meminta izin VPN Android. Setelah terhubung, Cek IP publik untuk membuktikan IP berubah. Cek VPN: status koneksi saat ini tampil di atas.</div>
         </div>
         <div class="musegs-vpn-card">
           <div class="musegs-vpn-status">Proxy Manual</div>
@@ -7920,21 +8006,27 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
     </div>
   `;
 }
-
 function renderGramophonePlayer(extraClass = ""): string {
   const track = musicIndex >= 0 ? musicTracks[musicIndex] : undefined;
-  const dur = musicAudio.duration;
+  const playing = isMusicPlaying();
+  const hasSong = Boolean(youtubeNow || track);
+  const dur = youtubeNow ? (ytDuration || youtubeNow.durationSec) : musicAudio.duration;
+  const curSec = youtubeNow ? ytCurrentTime : musicAudio.currentTime;
   const seekVal =
     Number.isFinite(dur) && dur > 0
-      ? Math.round((musicAudio.currentTime / dur) * 1000)
+      ? Math.round((curSec / dur) * 1000)
       : 0;
+  const title = youtubeNow
+    ? (youtubeNow.creator ? `${youtubeNow.title} — ${youtubeNow.creator}` : youtubeNow.title)
+    : track ? track.name : "Pilih lagu dari HP atau cari judul lagu";
+  const sourceLabel = youtubeNow ? "Memutar lewat YouTube · Full" : track ? "Lagu dari HP / pratinjau" : "";
   const playlist = musicTracks
     .map(
       (t, i) => `
-        <button class="gramophone-track ${i === musicIndex ? "active" : ""}" data-music-track="${i}" type="button">
+        <button class="gramophone-track ${!youtubeNow && i === musicIndex ? "active" : ""}" data-music-track="${i}" type="button">
           <span class="gramophone-track-num">${i + 1}</span>
           <span class="gramophone-track-name">${escapeHtml(t.name)}</span>
-          ${i === musicIndex && musicPlaying ? '<span class="gramophone-track-state">▶</span>' : ""}
+          ${!youtubeNow && i === musicIndex && musicPlaying ? '<span class="gramophone-track-state">▶</span>' : ""}
         </button>`
     )
     .join("");
@@ -7950,50 +8042,49 @@ function renderGramophonePlayer(extraClass = ""): string {
             </svg>
           </div>
           <div class="gramophone-base">
-            <div class="gramophone-vinyl ${musicPlaying ? "spinning" : ""}">
+            <div class="gramophone-vinyl ${playing ? "spinning" : ""}">
               <div class="gramophone-label"><span>MUSEGS</span></div>
               <div class="gramophone-spindle"></div>
             </div>
-            <div class="gramophone-tonearm ${musicPlaying ? "on-record" : ""}" aria-hidden="true">
+            <div class="gramophone-tonearm ${playing ? "on-record" : ""}" aria-hidden="true">
               <span class="gramophone-tonearm-pivot"></span>
               <span class="gramophone-needle"></span>
             </div>
           </div>
         </div>
-        <div class="gramophone-title">${track ? escapeHtml(track.name) : "Pilih lagu dari HP"}</div>
-        <input id="music-file-input" type="file" accept="audio/*" multiple hidden />
-        <button id="music-pick-btn" class="btn primary gramophone-pick" type="button">${musicTracks.length ? "Tambah lagu" : "Pilih lagu dari HP"}</button>
+        <div class="gramophone-title">${escapeHtml(title)}</div>
+        ${sourceLabel ? `<div class="gramophone-source">${sourceLabel}</div>` : ""}
+        ${
+          youtubeNow
+            ? `<iframe id="youtube-embed-frame" class="youtube-embed" title="Pemutar YouTube ${escapeHtml(youtubeNow.title)}" src="https://www.youtube-nocookie.com/embed/${escapeHtml(youtubeNow.videoId)}?autoplay=1&rel=0&playsinline=1&enablejsapi=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+            : ""
+        }
         <div class="gramophone-seek-row">
-          <span id="music-time-current">${formatMusicTime(musicAudio.currentTime)}</span>
-          <input id="music-seek" type="range" min="0" max="1000" value="${seekVal}" ${track ? "" : "disabled"} aria-label="Kemajuan lagu" />
+          <span id="music-time-current">${formatMusicTime(curSec)}</span>
+          <input id="music-seek" type="range" min="0" max="1000" value="${seekVal}" ${hasSong ? "" : "disabled"} aria-label="Kemajuan lagu" />
           <span id="music-time-total">${formatMusicTime(dur)}</span>
         </div>
         <div class="gramophone-controls">
-          <button id="music-prev-btn" class="gramophone-ctrl" type="button" aria-label="Lagu sebelumnya" ${track ? "" : "disabled"}>
+          <button id="music-prev-btn" class="gramophone-ctrl" type="button" aria-label="Lagu sebelumnya" ${hasSong ? "" : "disabled"}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
           </button>
-          <button id="music-toggle-btn" class="gramophone-ctrl gramophone-ctrl-main" type="button" aria-label="${musicPlaying ? "Jeda" : "Putar"}" ${track ? "" : "disabled"}>
-            ${musicPlaying
+          <button id="music-toggle-btn" class="gramophone-ctrl gramophone-ctrl-main" type="button" aria-label="${playing ? "Jeda" : "Putar"}" ${hasSong ? "" : "disabled"}>
+            ${playing
               ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
               : '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>'}
           </button>
-          <button id="music-next-btn" class="gramophone-ctrl" type="button" aria-label="Lagu berikutnya" ${track ? "" : "disabled"}>
+          <button id="music-next-btn" class="gramophone-ctrl" type="button" aria-label="Lagu berikutnya" ${hasSong ? "" : "disabled"}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
           </button>
         </div>
-        <div id="music-playing-state" class="gramophone-note" role="status">${musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : track ? "Berhenti" : ""}</div>
+        <div id="music-playing-state" class="gramophone-note" role="status">${youtubeNow ? escapeHtml(ytStatusText || "Memuat lagu…") : musicPlaying ? "Sedang diputar" : musicLoading ? "Memuat lagu…" : track ? "Berhenti" : ""}</div>
+        <input id="music-file-input" type="file" accept="audio/*" multiple hidden />
+        <div class="gramophone-actions">
+          <button id="music-pick-btn" class="btn gramophone-pick" type="button">${musicTracks.length ? "Tambah lagu dari HP" : "Pilih lagu dari HP"}</button>
+          ${youtubeNow ? `<button id="youtube-stop-btn" class="btn gramophone-stop" type="button">Tutup pemutar YouTube</button>` : ""}
+        </div>
         ${musicTracks.length ? `<div class="gramophone-playlist">${playlist}</div>` : ""}
         <div id="music-error" class="gramophone-error" role="alert" ${musicError ? "" : "hidden"}>${escapeHtml(musicError)}</div>
-        ${
-          youtubeNow
-            ? `<div class="youtube-player">
-                <div class="youtube-player-title">Memutar lewat YouTube · Full</div>
-                <div class="youtube-player-song">${escapeHtml(youtubeNow.creator ? `${youtubeNow.title} — ${youtubeNow.creator}` : youtubeNow.title)}</div>
-                <iframe class="youtube-embed" title="Pemutar YouTube ${escapeHtml(youtubeNow.title)}" src="https://www.youtube-nocookie.com/embed/${escapeHtml(youtubeNow.videoId)}?autoplay=1&rel=0&playsinline=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
-                <button id="youtube-stop-btn" class="btn" type="button">Tutup pemutar YouTube</button>
-              </div>`
-            : ""
-        }
         <div class="gramophone-web">
           <div class="gramophone-web-title">Cari judul lagu</div>
           <div class="gramophone-note">Cari judul lagu: yang berlabel Full diputar penuh lewat YouTube. Diputar lewat YouTube mungkin ada iklan. Lagu komersial tertentu mungkin hanya ada Pratinjau 30 detik dari iTunes.</div>
@@ -8007,13 +8098,13 @@ function renderGramophonePlayer(extraClass = ""): string {
               ? `<div class="gramophone-playlist">${webMusicResults
                   .map(
                     (r, i) => `
-                    <button class="gramophone-track gramophone-song" data-web-music="${i}" type="button">
+                    <button class="gramophone-track gramophone-song ${youtubeNow && youtubeNow.queueIndex === i ? "active" : ""}" data-web-music="${i}" type="button">
                       ${r.artwork ? `<img class="gramophone-song-art" src="${escapeHtml(r.artwork)}" alt="" loading="lazy" />` : ""}
                       <span class="gramophone-song-text">
                         <span class="gramophone-track-name">${escapeHtml(r.creator ? `${r.title} — ${r.creator}` : r.title)}</span>
                         <span class="gramophone-song-album">${r.kind === "youtube" ? `Full · YouTube${r.durationSec ? ` · ${formatMusicTime(r.durationSec)}` : ""}` : r.kind === "full" ? `Full · ${formatMusicTime(r.durationSec)}` : `${r.album ? `${escapeHtml(r.album)} · ` : ""}Pratinjau 30 detik`}</span>
                       </span>
-                      <span class="gramophone-track-state">▶</span>
+                      <span class="gramophone-track-state">${youtubeNow && youtubeNow.queueIndex === i && ytPlaying ? "▶" : "▶"}</span>
                     </button>`
                   )
                   .join("")}</div>`
@@ -8024,7 +8115,6 @@ function renderGramophonePlayer(extraClass = ""): string {
       </div>
   `;
 }
-
 function renderMobileMusicTab(): string {
   return `
     <div class="mobile-im-header wx-mob-header">
@@ -10746,6 +10836,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const idx = Number(btn.dataset.vpnServer);
         if (!Number.isInteger(idx) || idx === vpnServerIndex) return;
         vpnServerIndex = idx;
+        vpnUseCustom = false;
+        try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
         try {
           localStorage.setItem("musegs-vpn-server", String(idx));
         } catch {
@@ -10754,12 +10846,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         vpnMessage = "";
         vpnStatus = { ...vpnStatus, error: undefined, publicIp: undefined };
         rerenderPreservingScroll();
-        try {
-          await invoke<VpnStatus>("vpn_stop");
-        } catch {
-          // lanjut menyalakan server baru
-        }
-        void startVpn();
       });
     });
 
@@ -10825,6 +10911,32 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#vpn-check-ip-btn")?.addEventListener("click", () => {
     void refreshVpnStatus(true).then(() => rerenderPreservingScroll());
   });
+  document.querySelector("#vpn-import-btn")?.addEventListener("click", () => {
+    document.querySelector<HTMLInputElement>("#vpn-ovpn-input")?.click();
+  });
+  document.querySelector("#vpn-custom-select")?.addEventListener("click", () => {
+    vpnUseCustom = true;
+    try { localStorage.setItem("musegs-vpn-source", "custom"); } catch { /* abaikan */ }
+    vpnMessage = "";
+    rerenderPreservingScroll();
+  });
+  document.querySelector<HTMLInputElement>("#vpn-ovpn-input")?.addEventListener("change", async (ev) => {
+    const file = (ev.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      customVpn = parseOvpnProfile(file.name, text);
+      vpnUseCustom = true;
+      try {
+        localStorage.setItem("musegs-vpn-custom", JSON.stringify(customVpn));
+        localStorage.setItem("musegs-vpn-source", "custom");
+      } catch { /* pilihan tetap berlaku selama aplikasi dibuka */ }
+      vpnMessage = `Profil OpenVPN terimpor: ${customVpn.name} (${customVpn.server}:${customVpn.port} ${customVpn.proto})`;
+    } catch (err) {
+      vpnMessage = `Gagal impor .ovpn: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    rerenderPreservingScroll();
+  });
   document
     .querySelector<HTMLInputElement>("#vpn-autostart-toggle")
     ?.addEventListener("change", async (ev) => {
@@ -10863,6 +10975,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
   document.querySelector("#music-toggle-btn")?.addEventListener("click", () => {
+    if (youtubeNow) {
+      // Status hanya berubah dari event IFrame API, bukan tebakan UI.
+      ytCommand(ytPlaying ? "pauseVideo" : "playVideo");
+      return;
+    }
     if (musicIndex < 0) return;
     if (musicAudio.paused) {
       musicError = "";
@@ -10878,10 +10995,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#music-prev-btn")?.addEventListener("click", () => {
+    if (youtubeNow && webMusicResults.length) {
+      const i = (youtubeNow.queueIndex - 1 + webMusicResults.length) % webMusicResults.length;
+      void playWebMusicResult(webMusicResults[i], i);
+      return;
+    }
     stepMusicTrack(-1);
   });
 
   document.querySelector("#music-next-btn")?.addEventListener("click", () => {
+    if (youtubeNow && webMusicResults.length) {
+      const i = (youtubeNow.queueIndex + 1) % webMusicResults.length;
+      void playWebMusicResult(webMusicResults[i], i);
+      return;
+    }
     stepMusicTrack(1);
   });
 
@@ -10889,6 +11016,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     .querySelector<HTMLInputElement>("#music-seek")
     ?.addEventListener("input", (ev) => {
       const input = ev.currentTarget as HTMLInputElement;
+      if (youtubeNow) {
+        const dur = ytDuration || youtubeNow.durationSec;
+        if (dur > 0) { ytCurrentTime = (Number(input.value) / 1000) * dur; ytCommand("seekTo", [ytCurrentTime, true]); syncMusicDom(); }
+        return;
+      }
       const dur = musicAudio.duration;
       if (Number.isFinite(dur) && dur > 0) {
         musicAudio.currentTime = (Number(input.value) / 1000) * dur;
@@ -10917,8 +11049,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       void searchWebMusic();
     }
   });
+  document.querySelector<HTMLIFrameElement>("#youtube-embed-frame")?.addEventListener("load", () => { ytListen(); window.setTimeout(ytListen, 800); });
   document.querySelector("#youtube-stop-btn")?.addEventListener("click", () => {
-    youtubeNow = null;
+    youtubeNow = null; ytPlaying = false; ytStatusText = ""; ytCurrentTime = 0; ytDuration = 0;
     rerenderPreservingScroll();
   });
   document.querySelector("#music-web-search-btn")?.addEventListener("click", () => {
@@ -10929,7 +11062,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const idx = Number(btn.dataset.webMusic);
       const result = webMusicResults[idx];
-      if (result) void playWebMusicResult(result);
+      if (result) void playWebMusicResult(result, idx);
     });
   });
 

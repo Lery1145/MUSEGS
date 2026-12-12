@@ -11329,3 +11329,66 @@ html, body {
 .youtube-player-title { font-weight:800; text-align:center; }
 .youtube-player-song { text-align:center; opacity:.85; font-size:14px; }
 .youtube-embed { width:100%; aspect-ratio:16/9; border:0; border-radius:14px; background:#000; }
+
+/* === MUSEGS tema malam sakura: kartu kaca gelap menyatu dengan latar === */
+.mobile-im-header, .mobile-bottom-nav, .column-header {
+  background: rgba(10, 14, 46, 0.78);
+  border-color: rgba(255, 183, 197, 0.22);
+  color: #f7f1ff;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.mobile-im-title, .mobile-plus-btn, .mobile-bottom-nav .mobile-nav-label { color: #f7f1ff; }
+.mobile-bottom-nav .mobile-nav-item { color: rgba(247,241,255,.72); }
+.mobile-bottom-nav .mobile-nav-item.active, .mobile-bottom-nav .mobile-nav-item.active .mobile-nav-label { color: #4ade80; }
+.mobile-search-bar, .wx-mob-search-bar {
+  background: rgba(10, 14, 46, 0.66); border-color: rgba(255,183,197,.25); color: #f7f1ff;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.mobile-search-input { color: #f7f1ff; }
+.mobile-search-input::placeholder { color: rgba(247,241,255,.55); }
+.wx-chat-filter-pill { background: rgba(10,14,46,.62); color: #f7f1ff; border-color: rgba(255,183,197,.28); }
+.wx-chat-filter-pill.active { background: #16a34a; color: #fff; }
+.musenatix-hub, .musenatix-summary, .musegs-vpn-card, .musegs-monitor-card, .gramophone-wrap {
+  background: rgba(13, 17, 52, 0.74);
+  border: 1px solid rgba(255, 183, 197, 0.26);
+  border-radius: 20px;
+  color: #f7f1ff;
+  box-shadow: 0 14px 34px rgba(2, 4, 24, 0.42);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.gramophone-wrap { margin: 12px; padding: 16px 14px 20px; gap: 12px; }
+.gramophone { width: min(250px, 72vw); padding-top: 38px; }
+.gramophone-horn { width: 108px; height: 108px; }
+.gramophone-base { padding: 16px; }
+.gramophone-vinyl { width: min(178px, 54vw); }
+.gramophone-title { color: #fff7ed; white-space: normal; line-height: 1.35; }
+.gramophone-source { color: #fbbf24; font-size: 12px; font-weight: 800; letter-spacing: .04em; text-align: center; }
+.gramophone-wrap .youtube-embed { width: 100%; max-width: 360px; aspect-ratio: 16/9; border: 1px solid rgba(255,183,197,.3); border-radius: 14px; background: #000; }
+.gramophone-seek-row { color: rgba(247,241,255,.85); width: min(360px, 94vw); }
+.gramophone-seek-row input[type="range"] { accent-color: #f59e0b; }
+.gramophone-ctrl { background: rgba(255,255,255,.1); border-color: rgba(255,183,197,.35); color: #fff7ed; }
+.gramophone-ctrl-main { background: #d97706; border-color: #f59e0b; color: #fff7ed; }
+.gramophone-note { color: rgba(247,241,255,.72); text-align: center; }
+.gramophone-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.gramophone-pick, .gramophone-stop { background: rgba(255,255,255,.1); color: #f7f1ff; border: 1px solid rgba(255,183,197,.35); min-width: 0; }
+.gramophone-playlist { background: rgba(5,8,32,.55); border-color: rgba(255,183,197,.22); }
+.gramophone-track { color: #f7f1ff; border-bottom-color: rgba(255,183,197,.16); }
+.gramophone-track.active { color: #fbbf24; background: rgba(217,119,6,.16); }
+.gramophone-track-num, .gramophone-song-album { color: rgba(247,241,255,.62); }
+.gramophone-web-title { color: #fff7ed; }
+.gramophone-web-input { background: rgba(5,8,32,.6); border-color: rgba(255,183,197,.3); color: #f7f1ff; }
+.gramophone-web-input::placeholder { color: rgba(247,241,255,.5); }
+.gramophone-error { color: #fecaca; }
+.musenatix-hub .musenatix-chip { color: #f7f1ff; border-color: rgba(255,183,197,.38); background: rgba(255,255,255,.07); }
+.musenatix-hub .musenatix-chip-empty, .musenatix-note { color: rgba(247,241,255,.68); }
+.musenatix-input { background: rgba(5,8,32,.6); border-color: rgba(255,183,197,.3); color: #f7f1ff; }
+.musenatix-input::placeholder { color: rgba(247,241,255,.5); }
+.musegs-monitor-card, .musegs-vpn-card { margin: 12px; }
+.musegs-vpn-server { display:flex; justify-content:space-between; gap:10px; width:100%; text-align:left; padding:12px; margin:6px 0; border-radius:12px; border:1px solid rgba(255,183,197,.3); background:rgba(255,255,255,.07); color:#f7f1ff; font-size:14px; cursor:pointer; }
+.musegs-vpn-server.active { border-color:#4ade80; background:rgba(22,163,74,.2); font-weight:700; }
+.musegs-vpn-card .musegs-monitor-note, .musegs-monitor-card .musegs-monitor-note { color:rgba(247,241,255,.68); }
+.musegs-vpn-card .musegs-monitor-empty, .musegs-monitor-card .musegs-monitor-empty { color:rgba(247,241,255,.68); }
+.musegs-vpn-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.musegs-home-me { color:#4ade80; }

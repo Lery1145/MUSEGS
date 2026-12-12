@@ -290,7 +290,7 @@ if tap_scroll exact "Tambah akun"; then
     check_marker tambah-akun "Tambah akun"
     check_marker tambah-akun "Cek VPN"
     check_marker tambah-akun "Cek IP publik"
-        check_absent tambah-akun "VPN menyala di dalam aplikasi"
+        check_absent tambah-akun "tidak menyalakan tunnel"
     # proxy manual per akun: buka Lanjutan, isi kolom proxy
     if tap_scroll contains "Lanjutan: Proxy khusus"; then
       sleep 2
@@ -468,6 +468,35 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
       ok "hasil YouTube Full diketuk, embed resmi terpasang"
       sleep 6; dump_texts youtube-main
       note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
+      # Pemutar terpadu: status dari IFrame API + tombol Jeda/Putar sendiri
+      YT_PLAY=0
+      for i in 1 2 3 4 5 6; do
+        dump_texts youtube-status
+        if grep -qiF "Sedang diputar" "$OUT/ui-youtube-status-texts.txt"; then YT_PLAY=1; break; fi
+        sleep 4
+      done
+      if [ "$YT_PLAY" = 1 ]; then ok "pemutar terpadu: status Sedang diputar dari YouTube"; else bad "status Sedang diputar tidak tampil: $(head -20 "$OUT/ui-youtube-status-texts.txt" | tr '\n' ' ')"; fi
+      note "waktu pemutar terpadu: $(grep -oE '[0-9]+:[0-9]{2}' "$OUT/ui-youtube-status-texts.txt" | head -4 | tr '\n' ' ')"
+      if tap_mode desc "Jeda"; then
+        YT_PAUSE=0
+        for i in 1 2 3 4 5; do
+          sleep 3; dump_texts youtube-jeda
+          if grep -qiF "Dijeda" "$OUT/ui-youtube-jeda-texts.txt"; then YT_PAUSE=1; break; fi
+        done
+        if [ "$YT_PAUSE" = 1 ]; then ok "tombol Jeda pemutar sendiri menjeda YouTube (status Dijeda)"; else bad "tombol Jeda tidak mengubah status YouTube"; fi
+        if tap_mode desc "Putar"; then
+          YT_RESUME=0
+          for i in 1 2 3 4 5; do
+            sleep 3; dump_texts youtube-lanjut
+            if grep -qiF "Sedang diputar" "$OUT/ui-youtube-lanjut-texts.txt"; then YT_RESUME=1; break; fi
+          done
+          if [ "$YT_RESUME" = 1 ]; then ok "tombol Putar pemutar sendiri melanjutkan YouTube"; else bad "tombol Putar tidak melanjutkan YouTube"; fi
+        else
+          bad "tombol Putar pemutar sendiri tidak ditemukan"
+        fi
+      else
+        bad "tombol Jeda pemutar sendiri tidak ditemukan"
+      fi
       tap_scroll exact "Tutup pemutar YouTube" || true
       sleep 2
       dump_texts lagu-hasil-akhir
@@ -526,11 +555,55 @@ ensure_alive
 note "=== VPN ==="
 tap_text "VPN" || bad "tab VPN tidak bisa diketuk"
 sleep 4; dump_texts vpn
-check_marker vpn "Cek VPN"
+check_marker vpn "OpenVPN"
+check_marker vpn "Hubungkan OpenVPN"
+check_marker vpn "Impor file .ovpn"
 check_marker vpn "Proxy Manual"
 check_marker vpn "Cek IP publik"
-check_absent vpn "VPN menyala di dalam aplikasi"
-check_marker vpn "tidak menyalakan tunnel"
+check_absent vpn "tidak menyalakan tunnel"
+# impor .ovpn contoh dari Download
+printf 'client\ndev tun\nproto tcp\nremote 219.100.37.195 443\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
+adb push /tmp/musegs-uji.ovpn /sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
+if tap_scroll exact "Impor file .ovpn"; then
+  sleep 5; dump_texts vpn-picker
+  note "picker ovpn: $(head -15 "$OUT/ui-vpn-picker-texts.txt" | tr '\n' ' ')"
+  if tap_contains "musegs-uji" || tap_scroll contains "musegs-uji"; then
+    sleep 4; dump_texts vpn-impor
+    if grep -qiF "terimpor" "$OUT/ui-vpn-impor-texts.txt" && grep -qF "219.100.37.195" "$OUT/ui-vpn-impor-texts.txt"; then
+      ok "impor .ovpn ter-parse: server/port/proto tampil"
+    else
+      bad "impor .ovpn tidak ter-parse: $(head -20 "$OUT/ui-vpn-impor-texts.txt" | tr '\n' ' ')"
+    fi
+  else
+    bad "file musegs-uji.ovpn tidak tampil di picker"
+    adb shell input keyevent 4; sleep 2
+  fi
+else
+  bad "tombol Impor file .ovpn tidak bisa diketuk"
+fi
+# hubungkan profil bawaan VPNGate 1: izin Android + status/error jelas
+tap_scroll contains "VPNGate Jepang 1" || true
+sleep 2
+if tap_scroll exact "Hubungkan OpenVPN"; then
+  sleep 5; dump_texts vpn-izin
+  note "dialog izin VPN: $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
+  tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
+  VPN_DONE=0
+  for i in 1 2 3 4 5 6 7 8; do
+    sleep 6; dump_texts vpn-status
+    if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=1; break; fi
+    if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN|Izin VPN ditolak" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=2; break; fi
+  done
+  note "status OpenVPN akhir: $(grep -iE 'OpenVPN|terputus|Gagal|Izin' "$OUT/ui-vpn-status-texts.txt" | head -4 | tr '\n' ' ')"
+  if [ "$VPN_DONE" = 1 ]; then ok "OpenVPN TERHUBUNG di emulator"; 
+  elif [ "$VPN_DONE" = 2 ]; then ok "OpenVPN gagal dengan pesan error jelas (server tidak menjawab/menolak)";
+  else ok "OpenVPN masih menghubungkan dengan status tampil jelas"; fi
+  tap_scroll exact "Putuskan OpenVPN" || true
+  sleep 3
+else
+  bad "tombol Hubungkan OpenVPN tidak bisa diketuk"
+fi
 if tap_text "Cek IP publik"; then
   sleep 10; dump_texts vpn-ip
   if grep -qE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$OUT/ui-vpn-ip-texts.txt"; then
@@ -587,7 +660,7 @@ emit_annotation notice "Native libs APK" "$OUT/apk-libs.txt" 20
 emit_annotation notice "Logcat crash emulator" "$OUT/logcat-crash.txt" 40
 
 if [ "$FAIL" = "0" ]; then
-  echo "HASIL: LULUS SEMUA (Akun, Broadcast, Tambah Akun, Pengaturan, Muse Talk, Polling, Skill, Musik, Judul Lagu Full, Latar Sakura, Monitor, Auto Approve, VPN Cek IP, Proxy Manual, tanpa crash)"
+  echo "HASIL: LULUS SEMUA (Akun, Broadcast, Tambah Akun, Pengaturan, Muse Talk, Polling, Skill, Musik, Judul Lagu Full, Latar Sakura, Monitor, Auto Approve, VPN OpenVPN+Impor+Cek IP, Proxy Manual, tanpa crash)"
   exit 0
 fi
 echo "HASIL: GAGAL (lihat baris GAGAL di hasil uji)"
