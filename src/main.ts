@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { VPN_CONFIG_101, VPN_CONFIG_195 } from "./vpnConfigs";
+import { VPN_BUILTIN_SERVERS } from "./vpnConfigs";
 import { initSakuraBackground } from "./sakuraBackground";
 
 initSakuraBackground();
@@ -1168,30 +1168,12 @@ let mobileTab: MobileTab = "contacts";
 // Server lama 219.100.37.55 sudah tidak ada di daftar VPNGate dan tidak
 // menjawab handshake, jadi diganti. Cadangan supaya satu server mati
 // tidak membuat VPN lumpuh total.
-const VPN_SERVERS = [
-  {
-    name: "Contoh bawaan 1 (VPNGate)",
-    server: "106.172.45.99",
-    port: 1338,
-    proto: "TCP",
-    cipher: "AES-128-CBC",
-    auth: "SHA1",
-    fileName: "contoh-bawaan-1.ovpn",
-    fileUrl: "",
-    config: VPN_CONFIG_195,
-  },
-  {
-    name: "Contoh bawaan 2 (VPNGate)",
-    server: "119.192.114.35",
-    port: 995,
-    proto: "TCP",
-    cipher: "AES-128-CBC",
-    auth: "SHA1",
-    fileName: "contoh-bawaan-2.ovpn",
-    fileUrl: "",
-    config: VPN_CONFIG_101,
-  },
-] as const;
+// Daftar server bawaan per negara (data publik VPNGate, disaring sesi
+// sedikit/ping rendah/kecepatan tinggi; Jepang 1 terbukti di emulator).
+// Server publik gratis bisa penuh/mati; fallback cadangan + impor .ovpn
+// adalah jalurnya, bukan janji stabil permanen.
+const VPN_SERVERS = VPN_BUILTIN_SERVERS;
+let vpnExpandedCountry = "JP";
 let vpnServerIndex = (() => {
   try {
     const saved = Number(localStorage.getItem("musegs-vpn-server"));
@@ -1213,7 +1195,7 @@ let vpnUseCustom = (() => { try { return localStorage.getItem("musegs-vpn-source
 // Profil impor yang terakhir gagal terhubung jangan terpilih lagi saat
 // aplikasi dibuka (pengguna terjebak server mati). Profilnya tetap ada
 // di daftar untuk dipilih manual atau dihapus; pilihan awal pindah ke
-// Contoh bawaan 1.
+// server rekomendasi terkuat (Jepang 1).
 let vpnDeleteArmed = false;
 function customVpnKey(): string { return customVpn ? `${customVpn.name}|${customVpn.server}` : ""; }
 function markCustomVpnFailed(): void {
@@ -1282,15 +1264,15 @@ function isVpnGateProfile(name: string, config: string): boolean {
 function classifyVpnError(detail: string): string {
   const d = detail.toLowerCase();
   if (/auth_failed|authentication failed|auth failure|login failed|bad credentials/.test(d)) {
-    return "OpenVPN gagal: nama pengguna/kata sandi ditolak server (auth ditolak). Periksa kolom login, atau coba Contoh bawaan 1.";
+    return "OpenVPN gagal: nama pengguna/kata sandi ditolak server (auth ditolak). Periksa kolom login, atau coba server terkuat/cadangan berikutnya.";
   }
   if (/bad cipher|unsupported.*(cipher|option)|no such option|options error|config.*(error|invalid|rejected)|tls.*(error|handshake.*fail)|certificate.*(fail|invalid|verify)/.test(d)) {
-    return "OpenVPN gagal: config ditolak mesin/server (cipher/sertifikat/opsi tidak cocok). Impor .ovpn lain, atau coba Contoh bawaan 1.";
+    return "OpenVPN gagal: config ditolak mesin/server (cipher/sertifikat/opsi tidak cocok). Impor .ovpn lain, atau coba server terkuat/cadangan berikutnya.";
   }
   if (/timed out|timeout|unreachable|no route|connection reset|transport error|network is unreachable|name or service not known|resolve.*fail/.test(d)) {
-    return "OpenVPN gagal: server tidak menjawab (mungkin mati/penuh atau port diblokir). Server lama tidak bisa dihidupkan dari aplikasi — coba Contoh bawaan 1 atau impor .ovpn server lain.";
+    return "OpenVPN gagal: server tidak menjawab (mungkin mati/penuh atau port diblokir). Server lama tidak bisa dihidupkan dari aplikasi — coba server terkuat/cadangan berikutnya atau impor .ovpn server lain.";
   }
-  return "OpenVPN gagal: server tidak menjawab/menolak koneksi sebelum terhubung (mungkin mati/penuh). Coba Contoh bawaan 1 atau impor .ovpn server lain.";
+  return "OpenVPN gagal: server tidak menjawab/menolak koneksi sebelum terhubung (mungkin mati/penuh). Coba server terkuat/cadangan berikutnya atau impor .ovpn server lain.";
 }
 // Negara IP publik + negara server OpenVPN (geolokasi ipapi.co; host
 // diselesaikan dulu lewat dns.google). Gagal lookup = "belum diketahui",
@@ -7918,11 +7900,20 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
   const ipLabel = vpnStatus.publicIp || (vpnIpChecking ? "Mengecek…" : vpnIpCheckFailed ? "belum diketahui" : "Mengecek…");
   const ipCountryLabel = vpnStatus.publicIp ? (vpnIpCountryLabel || "Mencari negara…") : (vpnIpChecking ? "Mengecek…" : vpnIpCheckFailed ? "negara belum diketahui" : "Mengecek…");
   const customIsVpnGate = !!(vpnUseCustom && customVpn && isVpnGateProfile(customVpn.name, customVpn.config));
-  const builtinRows = VPN_SERVERS.map((srv, i) => `
+  const countryOrder: string[] = [];
+  for (const srv of VPN_SERVERS) if (!countryOrder.includes(srv.countryCode)) countryOrder.push(srv.countryCode);
+  const builtinRows = countryOrder.map((code) => {
+    const group = VPN_SERVERS.map((srv, i) => ({ srv, i })).filter(({ srv }) => srv.countryCode === code);
+    const first = group[0].srv;
+    const expanded = vpnExpandedCountry === code;
+    const header = `<button class="musegs-vpn-server musegs-vpn-country" data-vpn-country="${code}" type="button"><span>${flagEmoji(code)} ${escapeHtml(first.country)} (${group.length} server)</span><span class="musegs-monitor-val">${expanded ? "Tutup" : "Lihat"}</span></button>`;
+    if (!expanded) return header;
+    return header + group.map(({ srv, i }) => `
     <button class="musegs-vpn-server ${!vpnUseCustom && i === vpnServerIndex ? "active" : ""}" data-vpn-server="${i}" type="button">
-      <span>${escapeHtml(srv.name)}</span>
+      <span>${escapeHtml(srv.name)}${srv.recommended ? " · Rekomendasi terkuat" : ""}${srv.proven ? " · terbukti" : ""}<br /><small>${srv.ping ? `ping ${srv.ping} ms · ${srv.speedMbps} Mbps · ${srv.sessions} sesi` : "server terbukti terhubung di uji emulator"}</small></span>
       <span class="musegs-monitor-val">${srv.server}:${srv.port} ${srv.proto}</span>
     </button>`).join("");
+  }).join("");
   return `
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">VPN</div>
@@ -7936,8 +7927,8 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
           <div class="musegs-monitor-row"><span>Negara IP saat ini</span><span class="musegs-monitor-val">${escapeHtml(ipCountryLabel)}</span></div>
           <div class="musegs-monitor-row"><span>Negara server</span><span class="musegs-monitor-val">${escapeHtml(vpnServerCountryLabel || "Mencari negara…")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
-          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions"><button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba Contoh bawaan 1</button>${vpnUseCustom && customVpn ? `<button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil ini"}</button>` : ""}</div>` : ""}
-          <div class="musegs-monitor-note">Impor file .ovpn dari server/penyedia mana pun. Profil bawaan di bawah hanya contoh opsional:</div>
+          ${vpnFailed && !connected ? `<div class="musegs-vpn-actions"><button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba server terkuat</button><button id="vpn-try-next-btn" class="btn" type="button">Coba server cadangan berikutnya</button>${vpnUseCustom && customVpn ? `<button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil ini"}</button>` : ""}</div>` : ""}
+          <div class="musegs-monitor-note">Daftar server bawaan per negara di bawah (snapshot server publik gratis VPNGate, bisa penuh/mati). Atau impor file .ovpn dari server/penyedia mana pun:</div>
           ${builtinRows}
           ${customVpn ? `
           <button class="musegs-vpn-server ${vpnUseCustom ? "active" : ""}" id="vpn-custom-select" type="button">
@@ -10755,6 +10746,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         vpnServerIndex = idx;
         vpnUseCustom = false;
         vpnDeleteArmed = false;
+        vpnExpandedCountry = VPN_SERVERS[idx].countryCode;
         try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
         try {
           localStorage.setItem("musegs-vpn-server", String(idx));
@@ -10768,13 +10760,40 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+  document.querySelectorAll<HTMLElement>("[data-vpn-country]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.dataset.vpnCountry ?? "";
+      vpnExpandedCountry = vpnExpandedCountry === code ? "" : code;
+      rerenderPreservingScroll();
+    });
+  });
+  document.querySelector("#vpn-try-next-btn")?.addEventListener("click", () => {
+    let next = 0;
+    if (!vpnUseCustom) {
+      const cur = VPN_SERVERS[vpnServerIndex];
+      const sameCountry = VPN_SERVERS.findIndex((srv, i) => i > vpnServerIndex && srv.countryCode === cur.countryCode);
+      next = sameCountry >= 0 ? sameCountry : (vpnServerIndex + 1) % VPN_SERVERS.length;
+    }
+    vpnServerIndex = next;
+    vpnUseCustom = false;
+    vpnDeleteArmed = false;
+    vpnExpandedCountry = VPN_SERVERS[next].countryCode;
+    try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
+    try { localStorage.setItem("musegs-vpn-server", String(next)); } catch { /* abaikan */ }
+    vpnFailed = false;
+    vpnStatus = { ...vpnStatus, error: undefined };
+    vpnMessage = `Mencoba server cadangan: ${VPN_SERVERS[next].name} (${VPN_SERVERS[next].server}:${VPN_SERVERS[next].port} ${VPN_SERVERS[next].proto})`;
+    rerenderPreservingScroll();
+    void startVpn();
+  });
   document.querySelector("#vpn-try-builtin1-btn")?.addEventListener("click", () => {
     vpnServerIndex = 0;
     vpnUseCustom = false;
     vpnDeleteArmed = false;
+    vpnExpandedCountry = VPN_SERVERS[0].countryCode;
     try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
     try { localStorage.setItem("musegs-vpn-server", "0"); } catch { /* abaikan */ }
-    vpnMessage = "";
+    vpnMessage = `Mencoba server terkuat: ${VPN_SERVERS[0].name}`;
     vpnFailed = false;
     vpnStatus = { ...vpnStatus, error: undefined };
     rerenderPreservingScroll();
@@ -10878,7 +10897,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       vpnStatus = { ...vpnStatus, error: undefined };
       vpnServerCountryFor = "";
       vpnServerCountryLabel = "";
-      vpnMessage = "Profil terimpor dihapus. Pilihan pindah ke Contoh bawaan 1.";
+      vpnMessage = "Profil terimpor dihapus. Pilihan pindah ke Jepang 1 (rekomendasi terkuat).";
       ensureVpnCountries();
       rerenderPreservingScroll();
       void refreshVpnStatus(true);

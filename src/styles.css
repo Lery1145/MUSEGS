@@ -11387,6 +11387,7 @@ html, body {
 .musenatix-input::placeholder { color: rgba(247,241,255,.5); }
 .musegs-monitor-card, .musegs-vpn-card { margin: 12px; }
 .musegs-vpn-server { display:flex; justify-content:space-between; gap:10px; width:100%; text-align:left; padding:12px; margin:6px 0; border-radius:12px; border:1px solid rgba(255,183,197,.3); background:rgba(255,255,255,.07); color:#f7f1ff; font-size:14px; cursor:pointer; }
+.musegs-vpn-country { font-weight:800; background:rgba(255,183,197,.16); }
 .musegs-vpn-server.active { border-color:#4ade80; background:rgba(22,163,74,.2); font-weight:700; }
 .musegs-vpn-card .musegs-monitor-note, .musegs-monitor-card .musegs-monitor-note { color:rgba(247,241,255,.68); }
 .musegs-vpn-card .musegs-monitor-empty, .musegs-monitor-card .musegs-monitor-empty { color:rgba(247,241,255,.68); }

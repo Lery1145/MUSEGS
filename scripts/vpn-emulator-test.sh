@@ -558,7 +558,20 @@ if [ -z "$IP_BEFORE" ]; then sleep 8; dump_texts vpn-ip-auto; IP_BEFORE="$(extra
 note "IP publik otomatis sebelum OpenVPN: $IP_BEFORE"
 if [ -n "$IP_BEFORE" ]; then ok "IP publik + negara tercek otomatis saat halaman VPN dibuka: $IP_BEFORE"; else bad "IP publik tidak tercek otomatis saat halaman VPN dibuka"; fi
 check_absent vpn-negara "Belum dicek"
-swipe_down; swipe_down
+# Daftar server per negara + jumlahnya, buka Korea/Amerika/Jepang.
+if tap_safe_contains "Korea Selatan (3 server)"; then
+  sleep 3; dump_texts vpn-negara-korea
+  if grep -qiF "175.209.230.20" "$OUT/ui-vpn-negara-korea-texts.txt"; then ok "daftar Korea Selatan (3 server) terbuka, server Korea tampil"; else bad "server Korea tidak tampil setelah buka Korea Selatan: $(head -15 "$OUT/ui-vpn-negara-korea-texts.txt" | tr '\n' ' ')"; fi
+else bad "kepala negara Korea Selatan (3 server) tidak bisa diketuk"; fi
+if tap_safe_contains "Amerika Serikat (3 server)"; then
+  sleep 3; dump_texts vpn-negara-amerika
+  if grep -qiF "172.114.94.115" "$OUT/ui-vpn-negara-amerika-texts.txt"; then ok "daftar Amerika Serikat (3 server) terbuka, server Amerika tampil"; else bad "server Amerika tidak tampil setelah buka Amerika Serikat"; fi
+else bad "kepala negara Amerika Serikat (3 server) tidak bisa diketuk"; fi
+if tap_safe_contains "Jepang (5 server)"; then
+  sleep 3; dump_texts vpn-negara-jepang
+  if grep -qiF "Rekomendasi terkuat" "$OUT/ui-vpn-negara-jepang-texts.txt"; then ok "daftar Jepang (5 server) terbuka, rekomendasi terkuat tampil"; else bad "rekomendasi terkuat Jepang tidak tampil"; fi
+else bad "kepala negara Jepang (5 server) tidak bisa diketuk"; fi
+swipe_down; swipe_down; swipe_down; swipe_down
 # impor .ovpn contoh dari Download
 printf 'client\ndev tun\nproto udp\nremote vpn.contoh-lain.example 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
 adb push /tmp/musegs-uji.ovpn /sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
@@ -583,7 +596,7 @@ fi
 # Impor .ovpn VPNGate server lama mati, kolom login KOSONG: tidak boleh
 # ditolak karena kolom kosong (login VPNGate terisi otomatis), error harus
 # spesifik server tidak menjawab, judul gagal (bukan menghubungkan…),
-# dan tombol Coba Contoh bawaan 1 harus ada.
+# dan tombol Coba server terkuat harus ada.
 FALLBACK_STARTED=0
 # port TCP tertutup = server tidak menjawab, deterministik & cepat (UDP server mati bisa menggantung lama)
 printf 'client\ndev tun\nproto tcp\nremote 106.172.45.99 59999\ncipher AES-128-CBC\nauth SHA1\nauth-user-pass\n' > /tmp/vpngate_server-mati.ovpn
@@ -615,9 +628,10 @@ if tap_safe_exact "Impor file .ovpn"; then
         if grep -qiE "tidak menjawab|auth ditolak|config ditolak" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "error server VPNGate lama spesifik tampil"; else bad "error VPNGate lama tidak spesifik"; fi
         if grep -qiF "OpenVPN menghubungkan" "$OUT/ui-vpn-vpngate-status-texts.txt"; then bad "status menghubungkan tampil bersamaan error gagal"; else ok "status akhir konsisten gagal, tidak ada menghubungkan bersamaan error"; fi
         check_absent vpn-vpngate-status "Belum dicek"
-        # Aksi di kotak error: Hapus profil ini + Coba Contoh bawaan 1.
+        # Aksi di kotak error: Hapus profil ini + Coba server terkuat.
         if grep -qiF "Hapus profil ini" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi Hapus profil ini tampil di kotak error profil gagal"; else bad "aksi Hapus profil ini tidak tampil di kotak error"; fi
-        if grep -qiF "Coba Contoh bawaan 1" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi Coba Contoh bawaan 1 tampil di kotak error"; else bad "aksi Coba Contoh bawaan 1 tidak tampil"; fi
+        if grep -qiF "Coba server terkuat" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi Coba server terkuat tampil di kotak error"; else bad "aksi Coba server terkuat tidak tampil"; fi
+        if grep -qiF "Coba server cadangan berikutnya" "$OUT/ui-vpn-vpngate-status-texts.txt"; then ok "aksi fallback Coba server cadangan berikutnya tampil di kotak error"; else bad "aksi fallback server cadangan tidak tampil"; fi
         # Hapus profil impor yang gagal: ketuk Hapus profil ini, lalu
         # konfirmasi Yakin hapus profil ini.
         if tap_safe_exact "Hapus profil ini"; then
@@ -660,7 +674,7 @@ else
   bad "tombol Impor file .ovpn (kedua) tidak bisa diketuk"
 fi
 # hubungkan profil bawaan VPNGate 1: izin Android + status/error jelas.
-# Bila tombol Coba Contoh bawaan 1 sudah memulai koneksi, lanjutkan dari sana.
+# Bila tombol Coba server terkuat sudah memulai koneksi, lanjutkan dari sana.
 if [ "$FALLBACK_STARTED" = 1 ]; then
   sleep 5; dump_texts vpn-izin
   note "dialog izin VPN (fallback): $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
@@ -694,7 +708,7 @@ if [ "$FALLBACK_STARTED" = 1 ]; then
   fi
   tap_safe_exact "Putuskan OpenVPN" || true
   sleep 3
-elif tap_scroll contains "Contoh bawaan 1" && tap_safe_exact "Hubungkan OpenVPN"; then
+elif tap_scroll contains "Jepang 1" && tap_safe_exact "Hubungkan OpenVPN"; then
   sleep 5; dump_texts vpn-izin
   note "dialog izin VPN: $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
   tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
@@ -728,9 +742,9 @@ elif tap_scroll contains "Contoh bawaan 1" && tap_safe_exact "Hubungkan OpenVPN"
     fi
   fi
   if [ "$VPN_DONE" != 1 ]; then
-    note "coba contoh bawaan 2"
+    note "coba Jepang 2 (cadangan)"
     swipe_down; swipe_down; swipe_down
-    tap_scroll contains "Contoh bawaan 2" || true
+    tap_scroll contains "Jepang 2" || true
     sleep 2
     if tap_safe_exact "Hubungkan OpenVPN"; then
       sleep 4; tap_text "OK" || true
