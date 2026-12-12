@@ -632,9 +632,9 @@ else
 fi
 
 adb logcat -d > "$OUT/logcat-vpn.txt" 2>/dev/null || true
-grep -iE "MUSEGS_VPN|openvpn|AUTH_FAILED|TLS Error|cipher|PUSH_REPLY|Connection reset|handshake" "$OUT/logcat-vpn.txt" | tail -40 > "$OUT/logcat-vpn-ringkas.txt" || true
+grep -iE "MUSEGS_VPN|VpnStatusLog|AUTH_FAILED|DECRYPT|TLS Error|cipher|PUSH_REPLY|Connection reset|handshake|Transport Error|Session invalidated|bad cipher" "$OUT/logcat-vpn.txt" | grep -vE "updateState|initDependencies|showNotification" | tail -60 > "$OUT/logcat-vpn-ringkas.txt" || true
 # Annotation GitHub dibatasi; log OpenVPN + hasil uji harus paling depan.
-emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 40
+emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 60
 emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 80
 
 if [ "$FAIL" = "0" ]; then

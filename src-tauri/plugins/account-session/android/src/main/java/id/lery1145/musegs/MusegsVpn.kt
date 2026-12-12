@@ -132,34 +132,40 @@ object MusegsVpn {
     }
 
     private fun sanitizeConfig(raw: String): String {
-        // Generik: hormati cipher/data-ciphers/auth/kredensial dari file
-        // .ovpn itu sendiri (server/penyedia mana pun). Tidak memaksa
-        // cipher atau kredensial VPNGate ke config orang lain.
+        // Generik: hormati cipher/auth/kredensial non-CBC dari file .ovpn
+        // itu sendiri (server/penyedia mana pun). Satu pengecualian
+        // kompatibilitas mesin: OpenVPN3 menolak cipher CBC untuk data
+        // channel ("bad cipher for data channel use"), jadi baris cipher
+        // CBC diterjemahkan ke data-ciphers modern (CHACHA20 dulu, karena
+        // sebagian server SoftEther bermasalah dengan AES-GCM).
         val lines = raw.lines()
-        fun hasOption(name: String): Boolean = lines.any {
-            val t = it.trim().lowercase()
-            t.startsWith("$name ") || t == name
-        }
-        val cipherLine = lines.firstOrNull {
-            val t = it.trim().lowercase()
-            t.startsWith("cipher ") || t.startsWith("data-ciphers ")
-        }?.trim()
-        val fileCipher = cipherLine?.split(Regex("\\s+"))?.getOrNull(1)?.uppercase()
-        val extra = mutableListOf<String>()
-        if (fileCipher == null) {
-            extra += "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:AES-128-CBC"
-            extra += "data-ciphers-fallback AES-128-CBC"
-        } else if (fileCipher.contains("CBC") && !hasOption("data-ciphers-fallback")) {
-            // Server lama (mis. SoftEther/VPNGate) hanya menawarkan CBC;
-            // tawarkan cipher modern juga tanpa membuang cipher file.
-            if (!hasOption("data-ciphers")) {
-                extra += "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:$fileCipher"
+        fun opt(line: String): String = line.trim().lowercase().split(Regex("\\s+")).firstOrNull() ?: ""
+        fun hasOption(name: String): Boolean = lines.any { opt(it) == name }
+        val cipherValues = lines.filter { opt(it) == "cipher" || opt(it) == "data-ciphers" }
+            .mapNotNull { it.trim().split(Regex("\\s+")).getOrNull(1)?.uppercase() }
+        val hasCbc = cipherValues.any { it.contains("CBC") }
+        val kept = if (hasCbc) {
+            lines.filterNot {
+                val o = opt(it)
+                o == "cipher" || o == "data-ciphers" || o == "data-ciphers-fallback" ||
+                    o == "keysize" || o == "connect-retry" || o == "connect-retry-max"
             }
-            extra += "data-ciphers-fallback $fileCipher"
+        } else {
+            lines
         }
-        if (!hasOption("connect-retry-max")) extra += "connect-retry-max 2"
-        if (!hasOption("connect-retry")) extra += "connect-retry 2 2"
-        return (lines + listOf("") + extra).joinToString("\n")
+        val extra = mutableListOf<String>()
+        if (hasCbc || cipherValues.isEmpty()) {
+            extra += "cipher CHACHA20-POLY1305"
+            extra += "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM"
+        }
+        if (!hasOption("remote-cert-tls")) extra += "remote-cert-tls server"
+        if (!hasOption("dhcp-option")) {
+            extra += "dhcp-option DNS 1.1.1.1"
+            extra += "dhcp-option DNS 8.8.8.8"
+        }
+        if (hasCbc || !hasOption("connect-retry-max")) extra += "connect-retry-max 1"
+        if (hasCbc || !hasOption("connect-retry")) extra += "connect-retry 1 1"
+        return (kept + listOf("") + extra).joinToString("\n")
     }
     private fun bindForState(context: Context) {
         if (bound) return
