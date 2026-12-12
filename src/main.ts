@@ -1245,8 +1245,12 @@ async function refreshVpnStatus(checkIp = false): Promise<void> {
       next.autoStart !== vpnStatus.autoStart ||
       next.publicIp !== vpnStatus.publicIp ||
       next.error !== vpnStatus.error;
+    const prevState = vpnStatus.state;
     vpnStatus = { ...vpnStatus, ...next };
     if (next.error && next.state !== "CONNECTED") vpnMessage = next.error;
+    else if (prevState === "CONNECTING" && next.state !== "CONNECTING" && next.state !== "CONNECTED") {
+      vpnMessage = "OpenVPN terputus sebelum terhubung. Server mungkin penuh/mati atau config ditolak — coba profil/server lain.";
+    }
     if (changed && mobileTab === "vpn") rerenderPreservingScroll();
     if (next.state === "CONNECTED" && !vpnStatus.publicIp && !checkIp) {
       void refreshVpnStatus(true);
@@ -1321,7 +1325,49 @@ let ytCurrentTime = 0;
 let ytDuration = 0;
 let ytStatusText = "";
 function isMusicPlaying(): boolean { return youtubeNow ? ytPlaying : musicPlaying; }
+let ytPlayer: any = null;
+let ytApiLoading = false;
+function ensureYtPlayer(): void {
+  const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
+  if (!frame || !youtubeNow) return;
+  const YT = (window as any).YT;
+  if (YT?.Player) {
+    if (ytPlayer?.getIframe?.() === frame) return;
+    try {
+      ytPlayer = new YT.Player(frame, {
+        events: {
+          onReady: (e: any) => { try { e.target.playVideo(); } catch { /* autoplay embed */ } },
+          onStateChange: (e: any) => handleYtState(e.data),
+        },
+      });
+    } catch { /* fallback postMessage */ }
+    return;
+  }
+  if (!ytApiLoading) {
+    ytApiLoading = true;
+    const prev = (window as any).onYouTubeIframeAPIReady;
+    (window as any).onYouTubeIframeAPIReady = () => { prev?.(); ensureYtPlayer(); };
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(tag);
+  }
+}
+function handleYtState(state: number): void {
+  if (!youtubeNow) return;
+  if (state === 1) { ytPlaying = true; ytStatusText = "Sedang diputar"; }
+  else if (state === 2) { ytPlaying = false; ytStatusText = "Dijeda"; }
+  else if (state === 3) { ytStatusText = "Memuat lagu…"; }
+  else if (state === 0) {
+    ytPlaying = false; ytStatusText = "Berhenti";
+    const nxt = youtubeNow.queueIndex + 1;
+    if (nxt < webMusicResults.length) { void playWebMusicResult(webMusicResults[nxt], nxt); return; }
+  }
+  syncMusicDom();
+}
 function ytCommand(func: string, args: unknown[] = []): void {
+  try {
+    if (ytPlayer && typeof ytPlayer[func] === "function") { ytPlayer[func](...args); return; }
+  } catch { /* fallback di bawah */ }
   const frame = document.querySelector<HTMLIFrameElement>("#youtube-embed-frame");
   frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube-nocookie.com");
 }
@@ -1339,19 +1385,24 @@ window.addEventListener("message", (ev) => {
   if (typeof info.currentTime === "number") ytCurrentTime = info.currentTime;
   if (typeof info.duration === "number" && info.duration > 0) ytDuration = info.duration;
   const state = data.event === "onStateChange" ? data.info : info.playerState;
-  if (typeof state === "number") {
-    if (state === 1) { ytPlaying = true; ytStatusText = "Sedang diputar"; }
-    else if (state === 2) { ytPlaying = false; ytStatusText = "Dijeda"; }
-    else if (state === 3) { ytStatusText = "Memuat lagu…"; }
-    else if (state === 0) {
-      ytPlaying = false; ytStatusText = "Berhenti";
-      const nxt = youtubeNow.queueIndex + 1;
-      if (nxt < webMusicResults.length) { void playWebMusicResult(webMusicResults[nxt], nxt); return; }
-    }
-  }
+  if (typeof state === "number") { handleYtState(state); return; }
   syncMusicDom();
 });
-window.setInterval(() => { if (youtubeNow) ytListen(); }, 1000);
+window.setInterval(() => {
+  if (!youtubeNow) return;
+  ytListen();
+  try {
+    if (ytPlayer?.getCurrentTime) {
+      const ct = ytPlayer.getCurrentTime();
+      if (typeof ct === "number" && ct > 0) ytCurrentTime = ct;
+      const d = ytPlayer.getDuration?.();
+      if (typeof d === "number" && d > 0) ytDuration = d;
+      const st = ytPlayer.getPlayerState?.();
+      if (typeof st === "number" && (st === 1 || st === 2)) handleYtState(st);
+      else syncMusicDom();
+    }
+  } catch { /* pemutar belum siap */ }
+}, 700);
 let webMusicQuery = "";
 let webMusicResults: WebMusicResult[] = [];
 let webMusicBusy = false;
@@ -11049,7 +11100,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       void searchWebMusic();
     }
   });
-  document.querySelector<HTMLIFrameElement>("#youtube-embed-frame")?.addEventListener("load", () => { ytListen(); window.setTimeout(ytListen, 800); });
+  ensureYtPlayer();
+  document.querySelector<HTMLIFrameElement>("#youtube-embed-frame")?.addEventListener("load", () => { ytListen(); ensureYtPlayer(); window.setTimeout(() => { ytListen(); ensureYtPlayer(); }, 800); });
   document.querySelector("#youtube-stop-btn")?.addEventListener("click", () => {
     youtubeNow = null; ytPlaying = false; ytStatusText = ""; ytCurrentTime = 0; ytDuration = 0;
     rerenderPreservingScroll();

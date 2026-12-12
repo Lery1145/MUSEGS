@@ -568,7 +568,7 @@ adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:
 if tap_scroll exact "Impor file .ovpn"; then
   sleep 5; dump_texts vpn-picker
   note "picker ovpn: $(head -15 "$OUT/ui-vpn-picker-texts.txt" | tr '\n' ' ')"
-  if tap_contains "musegs-uji" || tap_scroll contains "musegs-uji"; then
+  if tap_contains "musegs-uji" || { tap_contains "Show roots"; sleep 3; dump_texts vpn-picker-roots; note "roots picker: $(head -15 "$OUT/ui-vpn-picker-roots-texts.txt" | tr '\n' ' ')"; tap_contains "Downloads" || tap_contains "Download"; sleep 4; dump_texts vpn-picker-dl; note "folder download picker: $(head -15 "$OUT/ui-vpn-picker-dl-texts.txt" | tr '\n' ' ')"; tap_contains "musegs-uji"; }; then
     sleep 4; dump_texts vpn-impor
     if grep -qiF "terimpor" "$OUT/ui-vpn-impor-texts.txt" && grep -qF "219.100.37.195" "$OUT/ui-vpn-impor-texts.txt"; then
       ok "impor .ovpn ter-parse: server/port/proto tampil"
