@@ -801,6 +801,32 @@ else
   bad "Pengaturan proxy per-akun tidak terbuka dari halaman VPN"
 fi
 
+note "=== LOGIN WEBVIEW (tanpa kredensial) ==="
+ensure_alive
+tap_text "Akun" || true; sleep 2
+swipe_down; swipe_down
+if tap_scroll exact "Tambah akun"; then
+  sleep 3; dump_texts login-tambah
+  if tap_scroll exact "Buat dan buka"; then
+    sleep 15; dump_texts login-webview
+    # Halaman login muse.ai harus tampil normal: header akun tampil dan
+    # teks login/email terbaca, screenshot login-webview.png terambil.
+    if grep -qiE "Accounts|Segarkan" "$OUT/ui-login-webview-texts.txt" && grep -qiE "Login|Masuk|email|Google|Sign in|Log in" "$OUT/ui-login-webview-texts.txt"; then
+      ok "halaman login muse.ai tampil di WebView (header + teks login terbaca, screenshot login-webview.png)"
+    else
+      note "CATATAN login WebView: $(head -15 "$OUT/ui-login-webview-texts.txt" | tr '\n' ' ')"
+      bad "halaman login muse.ai tidak tampil normal di WebView"
+    fi
+    if [ -s "$OUT/login-webview.png" ]; then ok "screenshot halaman login terambil"; else bad "screenshot halaman login tidak ada"; fi
+    adb shell input keyevent 4; sleep 3
+  else
+    bad "tombol Buat dan buka tidak ditemukan untuk uji login"
+    tap_scroll exact "Batal" || adb shell input keyevent 4; sleep 2
+  fi
+else
+  bad "tombol Tambah akun tidak ditemukan untuk uji login"
+fi
+
 note "=== AKHIR ==="
 adb shell pidof "$PKG" > "$OUT/pid-akhir.txt" 2>/dev/null || true
 echo "pid akhir: $(cat "$OUT/pid-akhir.txt" 2>/dev/null)"

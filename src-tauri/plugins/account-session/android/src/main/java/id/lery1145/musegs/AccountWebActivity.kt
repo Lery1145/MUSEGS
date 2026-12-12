@@ -684,7 +684,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const isExternalLoginHost =
                   host === 'meta.com' || host.endsWith('.meta.com') ||
                   host === 'facebook.com' || host.endsWith('.facebook.com') ||
-                  host === 'appleid.apple.com' ||
+                  host === 'appleid.apple.com' || host === 'accounts.google.com' || host.endsWith('.accounts.google.com') ||
                   (isCustom && (
                     matchesDomain(host, 'auth.openai.com') ||
                     matchesDomain(host, 'auth0.openai.com') ||
@@ -747,7 +747,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const bodyText = (document.body && document.body.innerText) || '';
                 const isDomLoginSuspected =
                   (!hasChatComposer && !/^\/(settings|profile|account)\b/.test(path) && hasVisibleLoginInput()) ||
-                  (!hasChatComposer && /登录或创建账户|Log in or sign up|Sign in to|登录以继续|通过 Google 继续|Continue with Google|通过 Apple 继续|Continue with Apple/i.test(bodyText));
+                  (!hasChatComposer && /登录或创建账户|Log in or sign up|Login atau buat akun|Nomor ponsel atau email|Masuk atau daftar|Sign in to|登录以继续|通过 Google 继续|Continue with Google|Lanjutkan dengan Google|通过 Apple 继续|Continue with Apple/i.test(bodyText));
                 if (isDomLoginSuspected) {
                   if (host.endsWith('muse.ai')) {
                     const mState = window.__maamMuseAuth || (window.__maamMuseAuth = { status: 'unknown', checkedAt: 0, inflight: false });
@@ -1565,6 +1565,7 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
+                    repairLoginViewport(view, url)
                     val runnable = identityProbeRunnable
                     if (runnable != null && mainInputEnabled &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -1853,6 +1854,7 @@ class AccountWebActivity : AppCompatActivity() {
                 popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host")
                 popupOverlayRoot.visibility = View.VISIBLE
                 view.visibility = View.VISIBLE
+                repairLoginViewport(view, url)
                 view.isFocusable = true
                 view.isFocusableInTouchMode = true
                 popupInputEnabled = true
@@ -2117,6 +2119,49 @@ class AccountWebActivity : AppCompatActivity() {
         }
     }
 
+    private val viewportRepairRetried = mutableSetOf<String>()
+
+    // Perbaiki halaman login yang tampil rusak (zoom raksasa, teks
+    // bertumpuk tanpa spasi = CSS/viewport tidak termuat): paksa meta
+    // viewport mobile, dan bila halaman terdeteksi tanpa CSS, bersihkan
+    // cache lalu muat ulang SEKALI per akun+host.
+    private fun repairLoginViewport(view: WebView, url: String?) {
+        val host = try { Uri.parse(url ?: view.url ?: "").host?.lowercase() ?: "" } catch (_: Throwable) { "" }
+        val loginHost = host == "muse.ai" || host.endsWith(".muse.ai") ||
+            host == "accounts.google.com" || host.endsWith(".google.com") ||
+            host.endsWith(".meta.com") || host.endsWith(".facebook.com")
+        if (!loginHost) return
+        val script = """
+            (() => {
+              try {
+                let m = document.querySelector('meta[name="viewport"]');
+                if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head && document.head.appendChild(m); }
+                m.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover');
+                const sheets = document.styleSheets ? document.styleSheets.length : 0;
+                const h1 = document.querySelector('h1');
+                const h1Size = h1 ? parseFloat(getComputedStyle(h1).fontSize || '0') : 0;
+                const bodySize = document.body ? parseFloat(getComputedStyle(document.body).fontSize || '0') : 0;
+                const broken = (sheets === 0 && document.body && document.body.innerText.length > 80) ||
+                  h1Size > Math.max(72, window.innerWidth * 0.22) || bodySize > 28;
+                return JSON.stringify({ broken, sheets, h1Size, bodySize, w: window.innerWidth });
+              } catch (e) { return JSON.stringify({ broken: false }); }
+            })()
+        """.trimIndent()
+        view.evaluateJavascript(script) { raw ->
+            try {
+                val obj = JSONObject(raw?.trim('"')?.replace("\\"", "\"") ?: "{}")
+                if (obj.optBoolean("broken")) {
+                    val key = (currentSpec?.uuid ?: "") + "|" + host
+                    if (!viewportRepairRetried.contains(key)) {
+                        viewportRepairRetried.add(key)
+                        view.clearCache(true)
+                        view.reload()
+                    }
+                }
+            } catch (_: Throwable) { /* abaikan */ }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureAccountWebView(
         wv: WebView,
@@ -2130,6 +2175,23 @@ class AccountWebActivity : AppCompatActivity() {
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
         }
+        // Skala tampilan SELALU dinormalkan, termasuk WebView cache lama:
+        // halaman login pernah tampil zoom raksasa/teks bertumpuk di HP.
+        wv.setInitialScale(0)
+        wv.settings.apply {
+            textZoom = 100
+            defaultFontSize = 16
+            minimumFontSize = 8
+            layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+            useWideViewPort = true
+            loadWithOverviewMode = false
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
         if (applyInitialSettings) {
             wv.settings.apply {
                 javaScriptEnabled = true
@@ -2140,8 +2202,6 @@ class AccountWebActivity : AppCompatActivity() {
                 allowFileAccess = false
                 allowContentAccess = false
                 mediaPlaybackRequiresUserGesture = false
-                useWideViewPort = true
-                loadWithOverviewMode = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 val cleanUa = sanitizeAndroidUserAgent(userAgentString)
                 if (cleanUa != userAgentString) {

@@ -146,9 +146,12 @@ object MusegsVpn {
         if (state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING) return false
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val net = cm?.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(net) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            // Periksa SEMUA jaringan, bukan hanya aktif: VPN lain bisa
+            // aktif walau jaringan aktif yang dilaporkan seluler/Wi-Fi.
+            cm?.allNetworks?.any { net ->
+                cm.getNetworkCapabilities(net)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            } ?: false
         } catch (_: Throwable) { false }
     }
 
@@ -193,6 +196,10 @@ object MusegsVpn {
             extra += "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM"
         }
         if (!hasOption("remote-cert-tls")) extra += "remote-cert-tls server"
+        // Jaringan seluler Indonesia: MTU lebih kecil + mssfix supaya
+        // handshake/data tidak pecah di jalur carrier (CGNAT/PPPoE).
+        if (!hasOption("tun-mtu")) extra += "tun-mtu 1400"
+        if (!hasOption("mssfix")) extra += "mssfix 1280"
         if (!hasOption("dhcp-option")) {
             extra += "dhcp-option DNS 1.1.1.1"
             extra += "dhcp-option DNS 8.8.8.8"

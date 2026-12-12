@@ -1366,7 +1366,10 @@ let vpnFallbackRunning = false;
 let vpnFallbackCancel = false;
 let vpnDiag: string[] = [];
 function vpnDiagAdd(line: string): void {
-  const clean = line.replace(/<auth-user-pass>[\s\S]*?<\/auth-user-pass>/gi, "").slice(0, 300);
+  const clean = line
+    .replace(/<auth-user-pass>[\s\S]*?<\/auth-user-pass>/gi, "")
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[email disembunyikan]")
+    .slice(0, 300);
   vpnDiag = [...vpnDiag.slice(-14), `${new Date().toLocaleTimeString("id-ID")} ${clean}`];
 }
 function vpnStageLabel(detail: string): string {
@@ -1409,7 +1412,8 @@ function parseFreshVpnServers(csv: string) {
     });
   }
   // Saring+urutkan: sesi sedikit, ping rendah, kecepatan tinggi.
-  rows.sort((a, b) => (a.sessions - b.sessions) || ((a.ping || 999) - (b.ping || 999)) || (b.speedMbps - a.speedMbps));
+  const tcp443 = (r: Srv) => ((r.proto || "").toUpperCase().startsWith("TCP") && r.port === 443 ? 0 : 1);
+  rows.sort((a, b) => (tcp443(a) - tcp443(b)) || (a.sessions - b.sessions) || ((a.ping || 999) - (b.ping || 999)) || (b.speedMbps - a.speedMbps));
   const caps: Record<string, number> = { JP: 8, KR: 5, US: 5, TH: 4, VN: 4 };
   const counts: Record<string, number> = {};
   const picked: Srv[] = [];
@@ -1642,9 +1646,17 @@ async function startVpn(): Promise<void> {
   vpnFallbackCancel = false;
   try {
     const cur = VPN_SERVERS[vpnServerIndex];
-    const queue: number[] = [vpnServerIndex];
-    VPN_SERVERS.forEach((srv, i) => { if (i !== vpnServerIndex && srv.countryCode === cur.countryCode) queue.push(i); });
-    VPN_SERVERS.forEach((_srv, i) => { if (!queue.includes(i)) queue.push(i); });
+    // Jaringan seluler Indonesia sering memblokir port UDP/acak:
+    // dahulukan TCP 443 (lolos seperti HTTPS), lalu TCP lain, UDP terakhir.
+    const rank = (i: number): number => {
+      const srv = VPN_SERVERS[i];
+      const proto = (srv.proto || "").toUpperCase();
+      let r = proto.startsWith("TCP") && srv.port === 443 ? 0 : proto.startsWith("TCP") ? 1 : 2;
+      if (srv.countryCode !== cur.countryCode) r += 3;
+      return r;
+    };
+    const queue: number[] = VPN_SERVERS.map((_srv, i) => i)
+      .sort((a, b) => (a === vpnServerIndex ? -1 : b === vpnServerIndex ? 1 : rank(a) - rank(b)));
     const attempts = queue.slice(0, 12);
     for (let n = 0; n < attempts.length; n += 1) {
       if (vpnFallbackCancel) { vpnMessage = "Pencarian server dihentikan."; vpnFailed = false; return; }
@@ -8128,7 +8140,7 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
           ${vpnFreshNote ? `<div class="musegs-monitor-note">${escapeHtml(vpnFreshNote)}</div>` : ""}
           <div class="musegs-vpn-actions"><button id="vpn-refresh-servers-btn" class="btn" type="button" ${vpnFreshLoading ? "disabled" : ""}>${vpnFreshLoading ? "Mengambil server segar…" : "Segarkan server"}</button></div>
-          ${vpnDiag.length ? `<details class="musegs-monitor-note"><summary>Diagnostik VPN</summary>${vpnDiag.map((d) => `<div>${escapeHtml(d)}</div>`).join("")}</details>` : ""}
+          ${vpnDiag.length ? `<details class="musegs-monitor-note" open><summary>Diagnostik VPN</summary>${vpnDiag.map((d) => `<div>${escapeHtml(d)}</div>`).join("")}<div class="musegs-vpn-actions"><button id="vpn-diag-copy-btn" class="btn" type="button">Salin diagnostik VPN</button><button id="vpn-diag-share-btn" class="btn" type="button">Bagikan diagnostik VPN</button></div><div>Diagnostik tidak memuat kata sandi/email. Kirim hasil salinannya bila VPN masih gagal.</div></details>` : ""}
           ${vpnFailed && !connected ? `<div class="musegs-vpn-actions">${vpnUseCustom && customVpn ? `<button class="btn" data-vpn-delete-custom type="button">${vpnDeleteArmed ? "Yakin hapus profil ini" : "Hapus profil ini"}</button>` : ""}<button id="vpn-try-builtin1-btn" class="btn primary" type="button">Coba server terkuat</button><button id="vpn-try-next-btn" class="btn" type="button">Coba server cadangan berikutnya</button></div>` : ""}
           <div class="musegs-monitor-note">Daftar server per negara di bawah diambil segar dari data publik VPNGate dan diperbarui otomatis (server gratis bisa penuh/mati; bila satu gagal, aplikasi otomatis mencoba cadangan berikutnya). Atau impor file .ovpn dari server/penyedia mana pun:</div>
           ${builtinRows}
@@ -10797,6 +10809,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     // Chat dibuka di aplikasi (UI native MUSEGS), web hanya untuk
     // login/daftar akun baru + cadangan. Akun Muse/Hark yang sudah
     // login otomatis diaktifkan mode chat native-nya.
+    // Belum login / sesi kedaluwarsa: JANGAN paksa chat native, buka
+    // WebView login Gmail yang benar. Matikan mode native basi supaya
+    // tidak jatuh ke halaman login rusak dari jalur native.
+    if (
+      targetAccount &&
+      (targetPid === "muse" || targetPid === "hark") &&
+      targetAccount.authState !== "authenticated" &&
+      targetAccount.lightweightChat
+    ) {
+      try {
+        snapshot = await invoke<ManagerSnapshot>("set_account_lightweight_chat", {
+          providerId: targetPid, uuid, enabled: false,
+        });
+        targetAccount = snapshot.accounts.find(
+          (a) => a.providerId === targetPid && a.uuid === uuid
+        ) ?? targetAccount;
+      } catch { /* jalur web login tetap dipakai */ }
+    }
     if (
       targetAccount &&
       (targetPid === "muse" || targetPid === "hark") &&
@@ -11024,6 +11054,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector("#vpn-refresh-servers-btn")?.addEventListener("click", () => {
     void refreshFreshVpnServers(true);
+  });
+  const vpnDiagText = (): string => [
+    "Diagnostik VPN MUSEGS",
+    `Status: ${vpnStatus.state} · VPN lain aktif: ${vpnStatus.otherVpnActive ? "ya" : "tidak"}`,
+    `Server dipilih: ${vpnUseCustom && customVpn ? customVpn.name : `${vpnProfile().name} ${vpnProfile().server}:${vpnProfile().port} ${vpnProfile().proto}`}`,
+    ...vpnDiag,
+  ].join("\n")
+    .replace(/<auth-user-pass>[\s\S]*?<\/auth-user-pass>/gi, "")
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[email disembunyikan]");
+  document.querySelector("#vpn-diag-copy-btn")?.addEventListener("click", async (ev) => {
+    await copyTextWithFlash(vpnDiagText(), ev.currentTarget as HTMLElement | null, "Diagnostik disalin");
+  });
+  document.querySelector("#vpn-diag-share-btn")?.addEventListener("click", async (ev) => {
+    const text = vpnDiagText();
+    try {
+      if (navigator.share) { await navigator.share({ title: "Diagnostik VPN MUSEGS", text }); return; }
+      throw new Error("share tidak tersedia");
+    } catch {
+      await copyTextWithFlash(text, ev.currentTarget as HTMLElement | null, "Diagnostik disalin");
+    }
   });
   document.querySelector("#vpn-stop-btn")?.addEventListener("click", async () => {
     vpnFallbackCancel = true;
