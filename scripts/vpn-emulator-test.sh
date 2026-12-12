@@ -601,7 +601,8 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   fi
   if [ "$VPN_DONE" != 1 ]; then
     note "coba contoh bawaan 2"
-    tap_safe_contains "Contoh bawaan 2" || true
+    swipe_down; swipe_down; swipe_down
+    tap_scroll contains "Contoh bawaan 2" || true
     sleep 2
     if tap_scroll exact "Hubungkan OpenVPN"; then
       sleep 4; tap_text "OK" || true
@@ -628,8 +629,10 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
 else
   bad "tombol Hubungkan OpenVPN tidak bisa diketuk"
 fi
-swipe_down; swipe_down; swipe_down; swipe_down
-if tap_safe_contains "Cek IP publik"; then
+swipe_down; swipe_down; swipe_down; swipe_down; swipe_down; swipe_down
+sleep 2; dump_texts vpn-final-pos
+note "posisi akhir VPN: $(head -12 "$OUT/ui-vpn-final-pos-texts.txt" | tr '\n' ' ')"
+if tap_scroll exact "Cek IP publik"; then
   sleep 10; dump_texts vpn-ip
   note "negara IP akhir: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-ip-texts.txt" | head -6 | tr '\n' ' ')"
   IP_FINAL="$(extract_public_ip "$OUT/ui-vpn-ip-texts.txt")"
@@ -642,7 +645,7 @@ else
   bad "tombol Cek IP publik tidak bisa diketuk"
 fi
 # Pengaturan proxy per-akun dari halaman VPN
-if tap_safe_contains "Pengaturan proxy per-akun"; then
+if tap_scroll contains "Pengaturan proxy per-akun"; then
   sleep 3; dump_texts vpn-proxy-pengaturan
   check_marker vpn-proxy-pengaturan "Manajemen proxy"
   ok "Pengaturan proxy per-akun terbuka dari halaman VPN"
