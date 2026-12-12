@@ -1,4 +1,8 @@
-# MUSEGS
+<p align="center">
+  <img src="docs/logo.svg" alt="MUSEGS logo" width="180">
+</p>
+
+<h1 align="center">MUSEGS</h1>
 
 **A multi-account Muse client for Android — several Muse accounts in one APK, working together in groups, wrapped in an animated sakura-night theme.**
 
