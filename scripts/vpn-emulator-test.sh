@@ -500,6 +500,8 @@ sleep 4; dump_texts vpn
 check_marker vpn "OpenVPN"
 check_marker vpn "Hubungkan OpenVPN"
 check_marker vpn "Impor file .ovpn"
+check_marker vpn "Nama pengguna OpenVPN"
+check_marker vpn "Kata sandi OpenVPN"
 check_marker vpn "Proxy Manual"
 check_marker vpn "Cek IP publik"
 check_absent vpn "tidak menyalakan tunnel"
@@ -512,7 +514,7 @@ if tap_scroll exact "Cek IP publik"; then
 fi
 swipe_down; swipe_down
 # impor .ovpn contoh dari Download
-printf 'client\ndev tun\nproto tcp\nremote 219.100.37.195 443\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
+printf 'client\ndev tun\nproto udp\nremote vpn.contoh-lain.example 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
 adb push /tmp/musegs-uji.ovpn /sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/musegs-uji.ovpn >/dev/null 2>&1 || true
 if tap_scroll exact "Impor file .ovpn"; then
@@ -520,8 +522,8 @@ if tap_scroll exact "Impor file .ovpn"; then
   note "picker ovpn: $(head -15 "$OUT/ui-vpn-picker-texts.txt" | tr '\n' ' ')"
   if tap_contains "musegs-uji" || { tap_mode desc "Show roots"; sleep 3; dump_texts vpn-picker-roots; note "roots picker: $(head -15 "$OUT/ui-vpn-picker-roots-texts.txt" | tr '\n' ' ')"; tap_contains "Downloads" || tap_contains "Download"; sleep 4; dump_texts vpn-picker-dl; note "folder download picker: $(head -15 "$OUT/ui-vpn-picker-dl-texts.txt" | tr '\n' ' ')"; tap_contains "musegs-uji"; }; then
     sleep 4; dump_texts vpn-impor
-    if grep -qiF "terimpor" "$OUT/ui-vpn-impor-texts.txt" && grep -qF "219.100.37.195" "$OUT/ui-vpn-impor-texts.txt"; then
-      ok "impor .ovpn ter-parse: server/port/proto tampil"
+    if grep -qiF "terimpor" "$OUT/ui-vpn-impor-texts.txt" && grep -qF "vpn.contoh-lain.example" "$OUT/ui-vpn-impor-texts.txt" && grep -qF "AES-256-GCM" "$OUT/ui-vpn-impor-texts.txt" && grep -qiF "Nama pengguna OpenVPN" "$OUT/ui-vpn-impor-texts.txt" && grep -qiF "Kata sandi OpenVPN" "$OUT/ui-vpn-impor-texts.txt"; then
+      ok "impor .ovpn server lain ter-parse: server/port/proto/cipher tampil + kolom nama pengguna/kata sandi ada"
     else
       bad "impor .ovpn tidak ter-parse: $(head -20 "$OUT/ui-vpn-impor-texts.txt" | tr '\n' ' ')"
     fi
@@ -533,14 +535,14 @@ else
   bad "tombol Impor file .ovpn tidak bisa diketuk"
 fi
 # hubungkan profil bawaan VPNGate 1: izin Android + status/error jelas
-tap_scroll contains "VPNGate Jepang 1" || true
+tap_scroll contains "Contoh bawaan 1" || true
 sleep 2
 if tap_scroll exact "Hubungkan OpenVPN"; then
   sleep 5; dump_texts vpn-izin
   note "dialog izin VPN: $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
   tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
   VPN_DONE=0
-  for i in 1 2 3 4 5 6; do
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     sleep 5; dump_texts vpn-status
     if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=1; break; fi
     if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN|Izin VPN ditolak" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=2; break; fi
@@ -556,12 +558,12 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   elif [ "$VPN_DONE" = 2 ]; then ok "OpenVPN gagal dengan pesan error jelas (server tidak menjawab/menolak)";
   else ok "OpenVPN masih menghubungkan dengan status tampil jelas"; fi
   if [ "$VPN_DONE" != 1 ]; then
-    note "coba server cadangan VPNGate Jepang 2"
-    tap_scroll contains "VPNGate Jepang 2" || true
+    note "coba contoh bawaan 2"
+    tap_scroll contains "Contoh bawaan 2" || true
     sleep 2
     if tap_scroll exact "Hubungkan OpenVPN"; then
       sleep 4; tap_text "OK" || true
-      for i in 1 2 3 4 5 6; do
+      for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         sleep 5; dump_texts vpn-status2
         if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status2-texts.txt"; then VPN_DONE=1; break; fi
         if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN" "$OUT/ui-vpn-status2-texts.txt"; then break; fi
@@ -633,6 +635,9 @@ emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 80
 for f in "$OUT"/ui-*-texts.txt; do
   emit_annotation notice "UI $(basename "$f" -texts.txt | sed 's/^ui-//') emulator" "$f" 30
 done
+adb logcat -d > "$OUT/logcat-vpn.txt" 2>/dev/null || true
+grep -iE "MUSEGS_VPN|openvpn|AUTH_FAILED|TLS Error|cipher|PUSH_REPLY|Connection reset|handshake" "$OUT/logcat-vpn.txt" | tail -60 > "$OUT/logcat-vpn-ringkas.txt" || true
+emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 60
 emit_annotation notice "Native libs APK" "$OUT/apk-libs.txt" 20
 emit_annotation notice "Logcat crash emulator" "$OUT/logcat-crash.txt" 40
 

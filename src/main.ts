@@ -1170,7 +1170,7 @@ let mobileTab: MobileTab = "contacts";
 // tidak membuat VPN lumpuh total.
 const VPN_SERVERS = [
   {
-    name: "VPNGate Jepang 1 (teruji)",
+    name: "Contoh bawaan 1 (VPNGate)",
     server: "219.100.37.195",
     port: 443,
     proto: "TCP",
@@ -1181,7 +1181,7 @@ const VPN_SERVERS = [
     config: VPN_CONFIG_195,
   },
   {
-    name: "VPNGate Jepang 2 (cadangan teruji)",
+    name: "Contoh bawaan 2 (VPNGate)",
     server: "219.100.37.101",
     port: 443,
     proto: "TCP",
@@ -1205,23 +1205,38 @@ let vpnServerIndex = (() => {
 function vpnProfile() {
   return VPN_SERVERS[vpnServerIndex];
 }
-type CustomVpnProfile = { name: string; config: string; server: string; port: number; proto: string };
+type CustomVpnProfile = { name: string; config: string; server: string; port: number; proto: string; cipher?: string; auth?: string; needsAuth?: boolean };
 let customVpn: CustomVpnProfile | null = (() => {
   try { const raw = localStorage.getItem("musegs-vpn-custom"); return raw ? JSON.parse(raw) as CustomVpnProfile : null; } catch { return null; }
 })();
 let vpnUseCustom = (() => { try { return localStorage.getItem("musegs-vpn-source") === "custom"; } catch { return false; } })();
 function parseOvpnProfile(name: string, config: string): CustomVpnProfile {
   let server = ""; let port = 1194; let proto = "udp";
+  let cipher = ""; let auth = ""; let needsAuth = false;
   for (const line of config.split(/\r?\n/)) {
     const t = line.trim();
     if (!t || t.startsWith("#") || t.startsWith(";")) continue;
     const parts = t.split(/\s+/);
-    if (parts[0] === "remote" && parts[1]) { server = parts[1]; if (parts[2]) port = Number(parts[2]) || port; if (parts[3]) proto = parts[3].toLowerCase(); }
+    if (parts[0] === "remote" && parts[1] && !server) { server = parts[1]; if (parts[2]) port = Number(parts[2]) || port; if (parts[3]) proto = parts[3].toLowerCase(); }
     if (parts[0] === "proto" && parts[1]) proto = parts[1].toLowerCase();
+    if ((parts[0] === "cipher" || parts[0] === "data-ciphers") && parts[1] && !cipher) cipher = parts[1];
+    if (parts[0] === "auth" && parts[1]) auth = parts[1];
+    if (parts[0] === "auth-user-pass") needsAuth = true;
   }
   if (!server) throw new Error("file .ovpn tidak memuat baris remote (server)");
   if (!/^\s*dev\s+tun/m.test(config)) throw new Error("file .ovpn bukan mode dev tun");
-  return { name, config, server, port, proto: proto.toUpperCase() };
+  return { name, config, server, port, proto: proto.toUpperCase(), cipher, auth, needsAuth };
+}
+let vpnUsername = (() => { try { return localStorage.getItem("musegs-vpn-username") ?? ""; } catch { return ""; } })();
+let vpnPassword = "";
+function configWithCredentials(config: string, username: string, password: string): string {
+  if (!username && !password) return config;
+  const stripped = config
+    .replace(/<auth-user-pass>[\s\S]*?<\/auth-user-pass>/gi, "")
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*auth-user-pass\b/i.test(line))
+    .join("\n");
+  return `${stripped}\n<auth-user-pass>\n${username}\n${password}\n</auth-user-pass>\n`;
 }
 
 type VpnStatus = {
@@ -1266,7 +1281,19 @@ async function startVpn(): Promise<void> {
   vpnMessage = "";
   rerenderPreservingScroll();
   try {
-    const config = vpnUseCustom && customVpn ? customVpn.config : vpnProfile().config;
+    const useCustom = vpnUseCustom && customVpn;
+    if (useCustom && customVpn?.needsAuth && !vpnUsername.trim() && !/<auth-user-pass>/i.test(customVpn.config)) {
+      vpnMessage = "Config .ovpn ini meminta nama pengguna/kata sandi. Isi kolom Nama pengguna OpenVPN dan Kata sandi OpenVPN dulu.";
+      return;
+    }
+    let config = useCustom ? customVpn!.config : vpnProfile().config;
+    if (vpnUsername.trim() || vpnPassword) {
+      config = configWithCredentials(config, vpnUsername.trim(), vpnPassword);
+    } else if (!useCustom) {
+      // Hanya profil contoh bawaan VPNGate yang memakai login publik
+      // standarnya; config impor dari server lain tidak dipaksa apa pun.
+      config = configWithCredentials(config, "vpn", "vpn");
+    }
     vpnStatus = { ...vpnStatus, state: "CONNECTING" };
     rerenderPreservingScroll();
     const next = await invoke<VpnStatus>("vpn_start", { config });
@@ -7721,13 +7748,18 @@ function renderMobileVpnTab(state: ManagerSnapshot): string {
           <div class="musegs-vpn-name">${statusLabel}</div>
           <div class="musegs-monitor-row"><span>IP publik</span><span class="musegs-monitor-val">${escapeHtml(vpnStatus.publicIp || "Belum dicek")}</span></div>
           ${vpnMessage ? `<div class="gramophone-error" role="alert">${escapeHtml(vpnMessage)}</div>` : ""}
-          <div class="musegs-monitor-note">Profil bawaan VPNGate (server bisa penuh/mati, status di atas dari mesin VPN):</div>
+          <div class="musegs-monitor-note">Impor file .ovpn dari server/penyedia mana pun. Profil bawaan di bawah hanya contoh opsional:</div>
           ${builtinRows}
           ${customVpn ? `
           <button class="musegs-vpn-server ${vpnUseCustom ? "active" : ""}" id="vpn-custom-select" type="button">
             <span>${escapeHtml(customVpn.name)}</span>
             <span class="musegs-monitor-val">${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}</span>
           </button>` : ""}
+          ${vpnUseCustom && customVpn ? `<div class="musegs-monitor-note">Profil terimpor: ${escapeHtml(customVpn.server)}:${customVpn.port} ${escapeHtml(customVpn.proto)}${customVpn.cipher ? ` · cipher ${escapeHtml(customVpn.cipher)}` : ""}${customVpn.auth ? ` · auth ${escapeHtml(customVpn.auth)}` : ""}</div>` : ""}
+          <label class="musegs-monitor-note" for="vpn-username-input">Nama pengguna OpenVPN (bila diminta server)</label>
+          <input id="vpn-username-input" class="modal-input" type="text" autocomplete="username" value="${escapeHtml(vpnUsername)}" placeholder="Nama pengguna OpenVPN" />
+          <label class="musegs-monitor-note" for="vpn-password-input">Kata sandi OpenVPN (bila diminta server)</label>
+          <input id="vpn-password-input" class="modal-input" type="password" autocomplete="current-password" value="${escapeHtml(vpnPassword)}" placeholder="Kata sandi OpenVPN" />
           <input id="vpn-ovpn-input" type="file" accept="*/*" hidden />
           <div class="musegs-vpn-actions">
             <button id="vpn-import-btn" class="btn" type="button">Impor file .ovpn</button>
@@ -10602,6 +10634,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector<HTMLInputElement>("#vpn-username-input")?.addEventListener("input", (ev) => {
+    vpnUsername = (ev.currentTarget as HTMLInputElement).value;
+    try { localStorage.setItem("musegs-vpn-username", vpnUsername); } catch { /* abaikan */ }
+  });
+  document.querySelector<HTMLInputElement>("#vpn-password-input")?.addEventListener("input", (ev) => {
+    vpnPassword = (ev.currentTarget as HTMLInputElement).value;
+  });
   document.querySelector("#vpn-check-ip-btn")?.addEventListener("click", () => {
     void refreshVpnStatus(true).then(() => rerenderPreservingScroll());
   });
@@ -10625,7 +10664,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         localStorage.setItem("musegs-vpn-custom", JSON.stringify(customVpn));
         localStorage.setItem("musegs-vpn-source", "custom");
       } catch { /* pilihan tetap berlaku selama aplikasi dibuka */ }
-      vpnMessage = `Profil OpenVPN terimpor: ${customVpn.name} (${customVpn.server}:${customVpn.port} ${customVpn.proto})`;
+      vpnMessage = `Profil OpenVPN terimpor: ${customVpn.name} (${customVpn.server}:${customVpn.port} ${customVpn.proto}${customVpn.cipher ? ` cipher ${customVpn.cipher}` : ""}${customVpn.auth ? ` auth ${customVpn.auth}` : ""})`;
     } catch (err) {
       vpnMessage = `Gagal impor .ovpn: ${err instanceof Error ? err.message : String(err)}`;
     }

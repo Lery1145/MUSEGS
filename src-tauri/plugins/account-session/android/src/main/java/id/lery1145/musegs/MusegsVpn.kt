@@ -26,10 +26,9 @@ import kotlin.concurrent.thread
  *   (config VPNGate) -> config dibangun manual dengan configuration=raw.
  * - VpnServiceConnection.start() tidak meneruskan config ke service ->
  *   config dikirim lewat OpenVPNService.startService() (intent extra).
- * - Server SoftEther VPNGate hanya menawarkan AES-128-CBC. Uji handshake
- *   2026-12-11 membuktikan config tanpa CBC gagal setelah PUSH_REPLY
- *   ("failed to negotiate cipher with server"), jadi CBC wajib tetap ada
- *   di data-ciphers dan jadi fallback.
+ * - Config generik dari server mana pun: cipher/auth/kredensial dari
+ *   file dihormati. Untuk cipher CBC lama ditambah data-ciphers modern
+ *   + fallback CBC dari file itu sendiri, tanpa memaksa cipher lain.
  */
 object MusegsVpn {
     private const val TAG = "MUSEGS_VPN"
@@ -133,36 +132,34 @@ object MusegsVpn {
     }
 
     private fun sanitizeConfig(raw: String): String {
-        val hasInlineAuth = raw.contains("<auth-user-pass>")
-        val asksAuth = raw.lines().any {
-            val l = it.trim().lowercase().removePrefix("#").trim()
-            l.startsWith("auth-user-pass")
+        // Generik: hormati cipher/data-ciphers/auth/kredensial dari file
+        // .ovpn itu sendiri (server/penyedia mana pun). Tidak memaksa
+        // cipher atau kredensial VPNGate ke config orang lain.
+        val lines = raw.lines()
+        fun hasOption(name: String): Boolean = lines.any {
+            val t = it.trim().lowercase()
+            t.startsWith("$name ") || t == name
         }
-        val kept = raw.lines().filterNot { line ->
-            val t = line.trim().lowercase()
-            t.startsWith("cipher ") || t.startsWith("data-ciphers") ||
-                t.startsWith("keysize") || t.startsWith("connect-retry") ||
-                // Baris auth-user-pass polos dibuang; blok inline
-                // <auth-user-pass> milik pengguna dipertahankan apa adanya.
-                (t.startsWith("auth-user-pass") && !hasInlineAuth)
+        val cipherLine = lines.firstOrNull {
+            val t = it.trim().lowercase()
+            t.startsWith("cipher ") || t.startsWith("data-ciphers ")
+        }?.trim()
+        val fileCipher = cipherLine?.split(Regex("\\s+"))?.getOrNull(1)?.uppercase()
+        val extra = mutableListOf<String>()
+        if (fileCipher == null) {
+            extra += "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:AES-128-CBC"
+            extra += "data-ciphers-fallback AES-128-CBC"
+        } else if (fileCipher.contains("CBC") && !hasOption("data-ciphers-fallback")) {
+            // Server lama (mis. SoftEther/VPNGate) hanya menawarkan CBC;
+            // tawarkan cipher modern juga tanpa membuang cipher file.
+            if (!hasOption("data-ciphers")) {
+                extra += "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM:$fileCipher"
+            }
+            extra += "data-ciphers-fallback $fileCipher"
         }
-        val extra = mutableListOf(
-            "",
-            "cipher CHACHA20-POLY1305",
-            "data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM",
-            "remote-cert-tls server",
-            "dhcp-option DNS 1.1.1.1",
-            "dhcp-option DNS 8.8.8.8",
-            "connect-retry 1 1",
-            "connect-retry-max 1",
-            "block-ipv6",
-        )
-        if (asksAuth && !hasInlineAuth) {
-            // VPNGate (SoftEther) meminta login publik standar; diisi
-            // otomatis supaya pengguna tidak diminta mengetiknya.
-            extra += listOf("<auth-user-pass>", "vpn", "vpn", "</auth-user-pass>")
-        }
-        return (kept + extra).joinToString("\n")
+        if (!hasOption("connect-retry-max")) extra += "connect-retry-max 2"
+        if (!hasOption("connect-retry")) extra += "connect-retry 2 2"
+        return (lines + listOf("") + extra).joinToString("\n")
     }
     private fun bindForState(context: Context) {
         if (bound) return
@@ -200,7 +197,7 @@ object MusegsVpn {
             }
         }
         val config = OpenVPNConfig(
-            name = "VPNGate (MUSEGS)",
+            name = "OpenVPN (MUSEGS)",
             host = host,
             port = port,
             type = if (proto.startsWith("udp")) "udp-client" else "tcp-client",
