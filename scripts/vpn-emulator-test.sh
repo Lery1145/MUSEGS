@@ -547,6 +547,7 @@ check_marker vpn "Proxy Manual"
 check_marker vpn "Cek IP publik"
 check_marker vpn "Negara IP saat ini"
 check_marker vpn "Negara server"
+check_marker vpn "Segarkan server"
 sleep 6; dump_texts vpn-negara
 note "negara di layar VPN: $(grep -iE 'negara|Jepang|Japan|Indonesia|Amerika|United' "$OUT/ui-vpn-negara-texts.txt" | head -6 | tr '\n' ' ')"
 if grep -qiE "Jepang|Japan" "$OUT/ui-vpn-negara-texts.txt"; then ok "negara server contoh tampil (Jepang)"; else bad "negara server contoh tidak tampil: $(grep -i negara "$OUT/ui-vpn-negara-texts.txt" | tr '\n' ' ')"; fi
@@ -558,19 +559,19 @@ if [ -z "$IP_BEFORE" ]; then sleep 8; dump_texts vpn-ip-auto; IP_BEFORE="$(extra
 note "IP publik otomatis sebelum OpenVPN: $IP_BEFORE"
 if [ -n "$IP_BEFORE" ]; then ok "IP publik + negara tercek otomatis saat halaman VPN dibuka: $IP_BEFORE"; else bad "IP publik tidak tercek otomatis saat halaman VPN dibuka"; fi
 check_absent vpn-negara "Belum dicek"
-# Daftar server per negara + jumlahnya, buka Korea/Amerika/Jepang.
-if tap_safe_contains "Korea Selatan (3 server)"; then
-  sleep 3; dump_texts vpn-negara-korea
-  if grep -qiF "175.209.230.20" "$OUT/ui-vpn-negara-korea-texts.txt"; then ok "daftar Korea Selatan (3 server) terbuka, server Korea tampil"; else bad "server Korea tidak tampil setelah buka Korea Selatan: $(head -15 "$OUT/ui-vpn-negara-korea-texts.txt" | tr '\n' ' ')"; fi
-else bad "kepala negara Korea Selatan (3 server) tidak bisa diketuk"; fi
-if tap_safe_contains "Amerika Serikat (3 server)"; then
-  sleep 3; dump_texts vpn-negara-amerika
-  if grep -qiF "172.114.94.115" "$OUT/ui-vpn-negara-amerika-texts.txt"; then ok "daftar Amerika Serikat (3 server) terbuka, server Amerika tampil"; else bad "server Amerika tidak tampil setelah buka Amerika Serikat"; fi
-else bad "kepala negara Amerika Serikat (3 server) tidak bisa diketuk"; fi
-if tap_safe_contains "Jepang (5 server)"; then
-  sleep 3; dump_texts vpn-negara-jepang
-  if grep -qiF "Rekomendasi terkuat" "$OUT/ui-vpn-negara-jepang-texts.txt"; then ok "daftar Jepang (5 server) terbuka, rekomendasi terkuat tampil"; else bad "rekomendasi terkuat Jepang tidak tampil"; fi
-else bad "kepala negara Jepang (5 server) tidak bisa diketuk"; fi
+# Daftar server segar per negara + jumlahnya (jumlah bisa berubah tiap
+# pengambilan segar VPNGate), buka Korea/Amerika/Jepang bila ada.
+sleep 8; dump_texts vpn-segar
+if grep -qiE "Daftar server segar dimuat|Daftar server segar terakhir|Mengambil daftar server segar" "$OUT/ui-vpn-segar-texts.txt"; then ok "daftar server segar VPNGate dimuat di aplikasi"; else note "CATATAN: catatan daftar segar tidak terbaca: $(head -12 "$OUT/ui-vpn-segar-texts.txt" | tr '\n' ' ')"; fi
+for negara in "Korea Selatan" "Amerika Serikat" "Jepang"; do
+  if tap_safe_contains "$negara ("; then
+    sleep 3; dump_texts "vpn-negara-$negara"
+    if grep -qiE "server\)|VPNGate" "$OUT/ui-vpn-negara-$negara-texts.txt"; then ok "daftar $negara terbuka dengan jumlah server"; else bad "daftar $negara tidak tampil servernya"; fi
+  else
+    note "CATATAN: kepala negara $negara tidak ditemukan di daftar segar (negara bisa tidak tersedia saat itu)"
+  fi
+done
+if grep -qiF "Rekomendasi terkuat" "$OUT/ui-vpn-negara-Jepang-texts.txt" 2>/dev/null; then ok "rekomendasi terkuat tampil"; else note "CATATAN: rekomendasi terkuat tidak terbaca di daftar Jepang"; fi
 swipe_down; swipe_down; swipe_down; swipe_down
 # impor .ovpn contoh dari Download
 printf 'client\ndev tun\nproto udp\nremote vpn.contoh-lain.example 1194\ncipher AES-256-GCM\nauth SHA256\nauth-user-pass\n' > /tmp/musegs-uji.ovpn
@@ -681,8 +682,9 @@ if [ "$FALLBACK_STARTED" = 1 ]; then
   note "dialog izin VPN (fallback): $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
   tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
   VPN_DONE=0
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  for i in $(seq 1 48); do
     sleep 5; dump_texts vpn-status
+    if grep -qiF "Mencoba server" "$OUT/ui-vpn-status-texts.txt"; then note "fallback otomatis: $(grep -iF 'Mencoba server' "$OUT/ui-vpn-status-texts.txt" | head -1)"; fi
     if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=1; break; fi
     if grep -qiE "gagal terhubung|terputus sebelum terhubung|Gagal menyalakan VPN|Izin VPN ditolak" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=2; break; fi
   done

@@ -1100,6 +1100,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         put("state", MusegsVpn.refreshState(activity).name)
         put("autoStart", MusegsVpn.autoStart(activity))
         put("permissionGranted", MusegsVpn.prepareIntent(activity) == null)
+        put("otherVpnActive", MusegsVpn.otherVpnActive(activity))
         MusegsVpn.lastError?.let { put("error", it) }
     }
 

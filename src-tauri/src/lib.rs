@@ -1826,6 +1826,38 @@ async fn vpn_check_ip(app: AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+async fn vpn_fetch_fresh_servers() -> Result<String, String> {
+  // Daftar server publik VPNGate segar (CSV, config OpenVPN base64 di
+  // kolom terakhir). Diambil dari Rust supaya tidak kena CORS WebView.
+  let client = crate::platform::new_reqwest_client_builder()
+    .timeout(std::time::Duration::from_secs(45))
+    .build()
+    .map_err(|e| e.to_string())?;
+  let mut last_err = String::new();
+  for url in [
+    "https://www.vpngate.net/api/iphone/",
+    "https://www.vpngate.jp/api/iphone/",
+    "http://www.vpngate.net/api/iphone/",
+  ] {
+    match client
+      .get(url)
+      .header(reqwest::header::USER_AGENT, "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
+      .send()
+      .await
+    {
+      Ok(resp) if resp.status().is_success() => match resp.text().await {
+        Ok(text) if text.contains("OpenVPN_ConfigData_Base64") => return Ok(text),
+        Ok(_) => last_err = format!("{url}: isi bukan daftar VPNGate"),
+        Err(e) => last_err = format!("{url}: {e}"),
+      },
+      Ok(resp) => last_err = format!("{url}: HTTP {}", resp.status()),
+      Err(e) => last_err = format!("{url}: {e}"),
+    }
+  }
+  Err(format!("ambil daftar server segar gagal: {last_err}"))
+}
+
+#[tauri::command]
 async fn youtube_search(query: String) -> Result<Vec<serde_json::Value>, String> {
   let q = query.trim().to_string();
   if q.is_empty() {
@@ -2397,6 +2429,7 @@ pub fn run() {
       vpn_stop,
       vpn_set_auto_start,
       vpn_check_ip,
+      vpn_fetch_fresh_servers,
       youtube_search,
       export_sync_bundle,
       import_sync_bundle,

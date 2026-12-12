@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.IBinder
 import android.util.Log
@@ -137,6 +139,17 @@ object MusegsVpn {
     fun setAutoStart(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_AUTO_START, enabled).apply()
+    }
+
+    /** VPN lain (bukan tunnel MUSEGS) sedang aktif di HP? */
+    fun otherVpnActive(context: Context): Boolean {
+        if (state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING) return false
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val net = cm?.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        } catch (_: Throwable) { false }
     }
 
     /** Intent izin VPN sistem, atau null kalau izin sudah diberikan. */

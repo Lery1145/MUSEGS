@@ -6506,7 +6506,7 @@ impl SessionManager {
         },
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
+        lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot() || provider_id.is_muse() || provider_id.is_hark(),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
       };
