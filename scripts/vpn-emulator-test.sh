@@ -25,7 +25,7 @@ dump_ui() {
   # uiautomator kadang crash (FATAL UiAutomation) dan dump gagal/kosong;
   # coba ulang dengan file lama dihapus supaya tidak membaca UI basi.
   local i
-  for i in 1 2 3 4; do
+  for i in 1 2 3; do
     adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1
     rm -f "$OUT/ui-current.xml"
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
@@ -451,7 +451,7 @@ fi
 # cari judul lagu terkenal: YouTube Full sumber lagu penuh utama (embed resmi)
 if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
   if tap_scroll exact "Cari"; then
-    sleep 22; dump_texts lagu-hasil
+    sleep 16; dump_texts lagu-hasil
     check_absent lagu-hasil "Radio Browser"
     check_marker lagu-hasil "Full"
     if grep -qiE "Gagal mencari|tidak ketemu" "$OUT/ui-lagu-hasil-texts.txt"; then
@@ -470,24 +470,24 @@ if type_left_of_button "Cari" "Perfect Ed Sheeran"; then
       note "teks pemutar YouTube: $(grep -iE 'Memutar lewat YouTube|Perfect' "$OUT/ui-youtube-main-texts.txt" | head -3 | tr '\n' ' ')"
       # Pemutar terpadu: status dari IFrame API + tombol Jeda/Putar sendiri
       YT_PLAY=0
-      for i in 1 2 3 4 5 6; do
+      for i in 1 2 3 4; do
         dump_texts youtube-status
         if grep -qiF "Sedang diputar" "$OUT/ui-youtube-status-texts.txt"; then YT_PLAY=1; break; fi
-        sleep 4
+        sleep 3
       done
       if [ "$YT_PLAY" = 1 ]; then ok "pemutar terpadu: status Sedang diputar dari YouTube"; else bad "status Sedang diputar tidak tampil: $(head -20 "$OUT/ui-youtube-status-texts.txt" | tr '\n' ' ')"; fi
       note "waktu pemutar terpadu: $(grep -oE '[0-9]+:[0-9]{2}' "$OUT/ui-youtube-status-texts.txt" | head -4 | tr '\n' ' ')"
       if tap_mode desc "Jeda"; then
         YT_PAUSE=0
-        for i in 1 2 3 4 5; do
-          sleep 3; dump_texts youtube-jeda
+        for i in 1 2 3 4; do
+          sleep 2; dump_texts youtube-jeda
           if grep -qiF "Dijeda" "$OUT/ui-youtube-jeda-texts.txt"; then YT_PAUSE=1; break; fi
         done
         if [ "$YT_PAUSE" = 1 ]; then ok "tombol Jeda pemutar sendiri menjeda YouTube (status Dijeda)"; else bad "tombol Jeda tidak mengubah status YouTube"; fi
         if tap_mode desc "Putar"; then
           YT_RESUME=0
-          for i in 1 2 3 4 5; do
-            sleep 3; dump_texts youtube-lanjut
+          for i in 1 2 3 4; do
+            sleep 2; dump_texts youtube-lanjut
             if grep -qiF "Sedang diputar" "$OUT/ui-youtube-lanjut-texts.txt"; then YT_RESUME=1; break; fi
           done
           if [ "$YT_RESUME" = 1 ]; then ok "tombol Putar pemutar sendiri melanjutkan YouTube"; else bad "tombol Putar tidak melanjutkan YouTube"; fi
@@ -590,8 +590,8 @@ if tap_scroll exact "Hubungkan OpenVPN"; then
   note "dialog izin VPN: $(head -15 "$OUT/ui-vpn-izin-texts.txt" | tr '\n' ' ')"
   tap_text "OK" || tap_text "Izinkan" || tap_text "Allow" || true
   VPN_DONE=0
-  for i in 1 2 3 4 5 6 7 8; do
-    sleep 6; dump_texts vpn-status
+  for i in 1 2 3 4 5 6; do
+    sleep 5; dump_texts vpn-status
     if grep -qiF "OpenVPN terhubung" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=1; break; fi
     if grep -qiE "terputus sebelum terhubung|Gagal menyalakan VPN|Izin VPN ditolak" "$OUT/ui-vpn-status-texts.txt"; then VPN_DONE=2; break; fi
   done
