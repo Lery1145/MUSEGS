@@ -861,7 +861,10 @@ grep -iE "MUSEGS_VPN|VpnStatusLog|AUTH_FAILED|DECRYPT|TLS Error|cipher|PUSH_REPL
 # Annotation GitHub dibatasi; log OpenVPN + hasil uji harus paling depan.
 emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 60
 grep -E "^GAGAL" "$RESULTS" > "$OUT/hasil-gagal.txt" || true
-emit_annotation error "Baris GAGAL uji emulator" "$OUT/hasil-gagal.txt" 20
+# Ringkasan akhir SELALU paling jelas: jumlah GAGAL + semua baris GAGAL,
+# supaya job X tidak pernah tanpa penyebab terbaca di annotation.
+echo "RINGKASAN AKHIR: FAIL=$FAIL jumlah_GAGAL=$(grep -c '^GAGAL' "$RESULTS" || true)" >> "$OUT/hasil-gagal.txt"
+emit_annotation error "Ringkasan akhir uji emulator (FAIL dan baris GAGAL)" "$OUT/hasil-gagal.txt" 40
 emit_annotation notice "Hasil uji menyeluruh emulator (ekor)" "$RESULTS" 45
 
 if [ "$FAIL" = "0" ]; then

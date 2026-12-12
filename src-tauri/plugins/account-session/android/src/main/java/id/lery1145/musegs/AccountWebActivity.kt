@@ -2149,7 +2149,8 @@ class AccountWebActivity : AppCompatActivity() {
         """.trimIndent()
         view.evaluateJavascript(script) { raw ->
             try {
-                val obj = JSONObject(raw?.trim('"')?.replace("\\"", "\"") ?: "{}")
+                val decoded = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: "{}"
+                val obj = JSONObject(decoded)
                 if (obj.optBoolean("broken")) {
                     val key = (currentSpec?.uuid ?: "") + "|" + host
                     if (!viewportRepairRetried.contains(key)) {
