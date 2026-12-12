@@ -111,7 +111,7 @@ Needs your own real accounts on your phone (cannot be proven in an emulator):
 ## Tech stack
 
 - **Tauri 2 + Rust + TypeScript**, built for Android ARM64 (`id.lery1145.musegs`).
-- Based on the MAAM / multi-agent account manager codebase (see Credits).
+- Based on the multi-agent account manager codebase (see Credits).
 - Releases are built and emulator-tested in GitHub Actions; the `debug-latest` APK is published from the tested commit.
 
 ## Build from source
@@ -125,6 +125,6 @@ See `.github/workflows/` for the exact CI build and emulator-test setup used for
 
 ## Credits & license
 
-MUSEGS is a maintained fork of [`ldjx7/multi-agent-account-manager`](https://github.com/ldjx7/multi-agent-account-manager) (Apache-2.0), via the [MAAM](https://github.com/aryarifki/MAAM) project. The interface layout (Accounts / Muse Talk / Musik / Monitor / VPN) was inspired by the Musenatix app's appearance; no Musenatix source code was used.
+MUSEGS is a maintained fork of [`ldjx7/multi-agent-account-manager`](https://github.com/ldjx7/multi-agent-account-manager) by ldjx7 (Apache-2.0).
 
 Licensed under the Apache License 2.0 — see [LICENSE](LICENSE).
