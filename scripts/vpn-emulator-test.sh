@@ -631,15 +631,11 @@ else
   ok "tidak ada crash/FATAL di logcat"
 fi
 
-emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 80
-for f in "$OUT"/ui-*-texts.txt; do
-  emit_annotation notice "UI $(basename "$f" -texts.txt | sed 's/^ui-//') emulator" "$f" 30
-done
 adb logcat -d > "$OUT/logcat-vpn.txt" 2>/dev/null || true
-grep -iE "MUSEGS_VPN|openvpn|AUTH_FAILED|TLS Error|cipher|PUSH_REPLY|Connection reset|handshake" "$OUT/logcat-vpn.txt" | tail -60 > "$OUT/logcat-vpn-ringkas.txt" || true
-emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 60
-emit_annotation notice "Native libs APK" "$OUT/apk-libs.txt" 20
-emit_annotation notice "Logcat crash emulator" "$OUT/logcat-crash.txt" 40
+grep -iE "MUSEGS_VPN|openvpn|AUTH_FAILED|TLS Error|cipher|PUSH_REPLY|Connection reset|handshake" "$OUT/logcat-vpn.txt" | tail -40 > "$OUT/logcat-vpn-ringkas.txt" || true
+# Annotation GitHub dibatasi; log OpenVPN + hasil uji harus paling depan.
+emit_annotation notice "Logcat OpenVPN emulator" "$OUT/logcat-vpn-ringkas.txt" 40
+emit_annotation notice "Hasil uji menyeluruh emulator" "$RESULTS" 80
 
 if [ "$FAIL" = "0" ]; then
   echo "HASIL: LULUS SEMUA (Akun, Broadcast, Tambah Akun, Pengaturan, Muse Talk, Polling, Skill, Musik, Judul Lagu Full, Latar Sakura, Monitor, Auto Approve, VPN OpenVPN+Impor+Cek IP, Proxy Manual, tanpa crash)"

@@ -10560,7 +10560,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     .forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idx = Number(btn.dataset.vpnServer);
-        if (!Number.isInteger(idx) || idx === vpnServerIndex) return;
+        if (!Number.isInteger(idx) || (idx === vpnServerIndex && !vpnUseCustom)) return;
         vpnServerIndex = idx;
         vpnUseCustom = false;
         try { localStorage.setItem("musegs-vpn-source", "builtin"); } catch { /* abaikan */ }
